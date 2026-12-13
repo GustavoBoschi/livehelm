@@ -17,3 +17,13 @@ export function plataformaDe(tipo) {
   const chave = String(tipo || '').toLowerCase();
   return PLATAFORMAS[chave] || { nome: String(tipo || ''), cor: '#8a8a99' };
 }
+
+// As plataformas de live do dock (botões no alto, abas do chat, título e categoria), nesta ordem.
+export const PLATAFORMAS_DO_DOCK = ['twitch', 'kick', 'youtube'];
+
+// As plataformas habilitadas em Configurações > Plataformas (`config.plataformas`: { id: true | false }; o que falta conta como habilitada). Uma plataforma
+// desabilitada some do dock inteiro: do alto, do chat, dos painéis e da contagem. Nunca devolve a lista vazia: sem nenhuma, valem todas.
+export function plataformasHabilitadas(escolhas) {
+  const lista = PLATAFORMAS_DO_DOCK.filter(id => !escolhas || escolhas[id] !== false);
+  return lista.length ? lista : [...PLATAFORMAS_DO_DOCK];
+}

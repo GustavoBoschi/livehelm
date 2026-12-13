@@ -10,7 +10,7 @@ import { EVENTO_DAS_TAGS, EVENTO_DOS_CAMPOS, criarPredefinicao, lerPredefinicoes
 const SEGUNDOS_DOS_AVISOS = 10;
 const MARCA = ['✓', '!', '✕'];
 
-export default function Predefinicoes({ ativas, conectado, nomesDeAcoes }) {
+export default function Predefinicoes({ ativas, habilitadas = ['twitch', 'kick', 'youtube'], conectado, nomesDeAcoes }) {
   const [recolhido, setRecolhido] = useState(() => ler('predefinicoesRecolhido', false));
   const [lista, setLista] = useState(() => lerPredefinicoes(ler('predefinicoes', [])));
   const [nome, setNome] = useState('');
@@ -125,10 +125,10 @@ export default function Predefinicoes({ ativas, conectado, nomesDeAcoes }) {
                    onChange={e => setNome(e.target.value)} onKeyDown={tecla} />
             <button type="button" id="botao-salvar-predefinicao" className="primario" disabled={!pode || !nome.trim()} onClick={salvar}>Guardar</button>
           </div>
-          <select id="campo-youtube-predefinicao" value={youtube} aria-label="Categoria do YouTube desta predefinição" onChange={e => setYoutube(e.target.value)}>
+          {habilitadas.includes('youtube') && <select id="campo-youtube-predefinicao" value={youtube} aria-label="Categoria do YouTube desta predefinição" onChange={e => setYoutube(e.target.value)}>
             <option value="">YouTube: categoria automática (pelas regras)</option>
             {CATEGORIAS_DO_YOUTUBE.map(c => <option key={c.nome} value={c.nome}>YouTube: {c.rotulo}</option>)}
-          </select>
+          </select>}
           <p className="dica">Guarda o título e a categoria do painel Live e as tags que a Twitch tem agora. Clicar numa predefinição aplica tudo nas plataformas ativas, na hora. Usar o mesmo nome atualiza a predefinição.</p>
           {faltam.length > 0 && <p className="aviso">Faltam ações no Streamer.bot: {faltam.join(', ')} (o nome precisa ser exatamente igual; docs/INSTRUCOES.md, “Criar as ações no Streamer.bot”).</p>}
           {resultados.length > 0 && (

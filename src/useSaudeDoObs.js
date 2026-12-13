@@ -2,11 +2,11 @@
 import { useEffect, useState } from 'react';
 import { observarSaudeDoObs } from './obsSaude.js';
 
-export function useSaudeDoObs(ligado, url, senha, mic = '', avisoNoMudo = false) {
+export function useSaudeDoObs(ligado, url, senha, mic = '', avisoNoMudo = false, vozes = '') {
   const [saude, setSaude] = useState(null);
   useEffect(() => {
     if (!ligado) { setSaude(null); return undefined; }
-    return observarSaudeDoObs({ url, senha, mic, avisoNoMudo }, setSaude);
-  }, [ligado, url, senha, mic, avisoNoMudo]);
+    return observarSaudeDoObs({ url, senha, mic, avisoNoMudo, vozes }, setSaude);
+  }, [ligado, url, senha, mic, avisoNoMudo, vozes]);
   return saude;
 }

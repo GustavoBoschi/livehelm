@@ -1,9 +1,10 @@
 // Os links das redes: o botão no alto da barra (ao lado esquerdo da bolinha azul) e a janelinha que ele abre, só com os símbolos das redes que a pessoa preencheu nas
-// configurações. Um clique abre o endereço no navegador; o botão direito copia o link (se o OBS não abrir a página, ainda dá para colar no navegador). O clique nunca navega
-// o próprio dock (abrir o link dentro dele o tiraria da tela): a página sai por uma janela nova, que o OBS entrega ao navegador do computador.
+// configurações. Um clique abre o endereço no navegador padrão do computador pela ação `Painel: Controles` (o navegador do OBS só abriria uma janela dele); sem a
+// ação, com o código antigo ou sem o Streamer.bot, o link é copiado para colar no navegador. O botão direito sempre copia. O clique nunca navega o próprio dock.
 import { useEffect, useState } from 'react';
 import { Traco } from './Icones.jsx';
 import { copiarTexto } from './texto.js';
+import { abrirLinkNoPc } from './acoes.js';
 
 export function BotaoLinks({ aberto, aoAlternar }) {
   return (
@@ -25,6 +26,7 @@ function SimboloDaRede({ rede, tamanho }) {
 
 export default function LinksDoDock({ links, aoFechar }) {
   const [copiado, setCopiado] = useState('');
+  const [aviso, setAviso] = useState(''); // por que o link foi copiado em vez de aberto
   useEffect(() => {
     const tecla = e => { if (e.key === 'Escape') aoFechar(); };
     window.addEventListener('keydown', tecla);
@@ -32,14 +34,17 @@ export default function LinksDoDock({ links, aoFechar }) {
   }, [aoFechar]);
   useEffect(() => {
     if (!copiado) return undefined;
-    const t = setTimeout(() => setCopiado(''), 1800);
+    const t = setTimeout(() => { setCopiado(''); setAviso(''); }, aviso ? 6000 : 1800);
     return () => clearTimeout(t);
-  }, [copiado]);
+  }, [copiado, aviso]);
 
-  function abrir(e, rede) {
+  async function abrir(e, rede) {
     e.preventDefault();
-    window.open(rede.url, '_blank', 'noopener,noreferrer');
-    aoFechar();
+    const r = await abrirLinkNoPc(rede.url);
+    if (r.nivel < 2) { aoFechar(); return; }
+    copiarTexto(rede.url);
+    setAviso(r.texto);
+    setCopiado(rede.nome);
   }
   function copiar(e, rede) {
     e.preventDefault();
@@ -60,13 +65,13 @@ export default function LinksDoDock({ links, aoFechar }) {
           <div className="links-grade">
             {links.map(rede => (
               <a key={rede.id} id={`link-${rede.id}`} className="link-rede" href={rede.url} target="_blank" rel="noopener noreferrer" style={rede.cor ? { '--cor-rede': rede.cor } : undefined}
-                 title={`${rede.nome}: ${rede.url}`} aria-label={rede.nome} onClick={e => abrir(e, rede)} onContextMenu={e => copiar(e, rede)}>
+                 title={`${rede.nome}: ${rede.url}`} aria-label={rede.nome} onClick={e => abrir(e, rede)} onAuxClick={e => e.preventDefault()} onContextMenu={e => copiar(e, rede)}>
                 <SimboloDaRede rede={rede} tamanho={24} />
               </a>
             ))}
           </div>
         )}
-        <p className="links-dica" role="status">{copiado ? `Link do ${copiado} copiado` : 'Clique abre · botão direito copia o link'}</p>
+        <p className="links-dica" role="status">{copiado ? `Link do ${copiado} copiado${aviso ? ` (não abri: ${aviso})` : ''}` : 'Clique abre no navegador · botão direito copia o link'}</p>
       </div>
     </div>
   );

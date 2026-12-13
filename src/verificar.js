@@ -2,6 +2,7 @@
 import { lerConectadas, carregarAcoes, versaoDoCodigoDosControles, versaoDoCodigoDoYoutube } from './acoes.js';
 import { verificarObs } from './obsSaude.js';
 import { acoesNecessarias, montarVerificacao } from './verificacao.js';
+import { plataformasHabilitadas } from './plataformas.js';
 
 export async function verificarConfiguracao({ config, conectado, recusa, ativas }) {
   const streamerbot = { conectado, recusa };
@@ -15,7 +16,7 @@ export async function verificarConfiguracao({ config, conectado, recusa, ativas 
     // O código das ações só é perguntado para o que está ligado (e só se a ação existir).
     const [c, y] = await Promise.all([
       usaControles && nomes && nomes.includes('Painel: Controles') ? versaoDoCodigoDosControles() : null,
-      nomes && nomes.includes('Painel: YouTube') ? versaoDoCodigoDoYoutube() : null,
+      nomes && nomes.includes('Painel: YouTube') && plataformasHabilitadas(config.plataformas).includes('youtube') ? versaoDoCodigoDoYoutube() : null,
     ]);
     controles = c;
     youtube = y;

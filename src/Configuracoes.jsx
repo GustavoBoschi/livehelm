@@ -14,9 +14,12 @@ import { testarAvisoDeAnuncio } from './AvisoAnuncio.jsx';
 import { NOME_DA_ACAO_DE_ANUNCIO, canalLido } from './acoes.js';
 import { REDES_DOS_LINKS, normalizarLink } from './links.js';
 import { ALERTAS_NO_CHAT_GERAL, TIPOS_DE_ALERTA, apareceNoChatGeral } from './alertas.js';
+import { PLATAFORMAS, PLATAFORMAS_DO_DOCK, plataformasHabilitadas } from './plataformas.js';
+import { IconePlataforma } from './Icones.jsx';
+import RecompensasDeVoz from './RecompensasDeVoz.jsx';
 
 // Ids das seções, na ordem da tela (abrir e recolher todas).
-const SECOES = ['aparencia', 'streamerbot', 'obs', 'momentos', 'alertas', 'chat', 'youtube', 'presets', 'modos', 'clipe', 'mic', 'links', 'saude', 'multistream', 'anuncio'];
+const SECOES = ['aparencia', 'plataformas', 'streamerbot', 'obs', 'momentos', 'alertas', 'chat', 'vozes', 'youtube', 'presets', 'modos', 'clipe', 'mic', 'links', 'saude', 'multistream', 'anuncio'];
 
 // Uma seção das configurações: o título é um botão que abre e fecha. `extra` fica ao lado do título sempre (o "conectado" do Streamer.bot).
 function Secao({ id, titulo, extra, padrao = false, abertas, alternar, children }) {
@@ -162,6 +165,10 @@ export default function Configuracoes({ conectado, recusa, ativas, onVoltar }) {
   }
 
   const propriedades = { abertas, alternar: alternarSecao };
+  // As seções de recursos de uma plataforma só aparecem com ela habilitada.
+  const habilitadas = plataformasHabilitadas(config.plataformas);
+  const comTwitch = habilitadas.includes('twitch');
+  const comYoutube = habilitadas.includes('youtube');
   const estadoSb = recusa ? `recusou a conexão (${recusa})` : conectado ? 'conectado' : 'desconectado';
   const placar = ['✓', '!', '✕'];
 
@@ -209,6 +216,21 @@ export default function Configuracoes({ conectado, recusa, ativas, onVoltar }) {
         </div>
       </Secao>
 
+      <Secao id="plataformas" titulo="Plataformas" {...propriedades}>
+        <p className="dica">Desmarque a plataforma que você não está usando: ela some do alto, do chat, dos painéis e da contagem de espectadores, até ser marcada de novo. Para só não mandar o título ou as mensagens para ela por um tempo, use o botão dela no alto.</p>
+        {PLATAFORMAS_DO_DOCK.map(id => {
+          const unica = habilitadas.length === 1 && habilitadas[0] === id;
+          return (
+            <label key={id} className="opcao-linha" htmlFor={`config-plataforma-${id}`} title={unica ? 'Pelo menos uma plataforma fica habilitada' : undefined}>
+              <input id={`config-plataforma-${id}`} type="checkbox" checked={habilitadas.includes(id)} disabled={unica}
+                     onChange={e => mudarSecao('plataformas', { [id]: e.target.checked })} />
+              <span style={{ color: PLATAFORMAS[id].cor, display: 'inline-flex' }}><IconePlataforma id={id} tamanho={13} /></span>
+              {PLATAFORMAS[id].nome}
+            </label>
+          );
+        })}
+      </Secao>
+
       <Secao id="streamerbot" titulo="Streamer.bot" padrao extra={<span className={`estado-texto estado-texto-${conectado && !recusa ? 'ok' : 'erro'}`}>{estadoSb}</span>} {...propriedades}>
         <label className="rotulo" htmlFor="config-sb-url">Endereço do servidor WebSocket</label>
         <input id="config-sb-url" type="text" value={sb.url} spellCheck={false} placeholder="ws://127.0.0.1:8080" onChange={e => setSb({ ...sb, url: e.target.value })} />
@@ -253,7 +275,7 @@ export default function Configuracoes({ conectado, recusa, ativas, onVoltar }) {
         <button type="button" id="config-alertas-padrao" className="link" onClick={voltarAoPadraoDosAlertas}>Voltar ao padrão</button>
       </Secao>
 
-      <Secao id="chat" titulo="Abas do chat" {...propriedades}>
+      {comTwitch && <Secao id="chat" titulo="Abas do chat" {...propriedades}>
         <label className="opcao-linha" htmlFor="config-chat-resgates">
           <input id="config-chat-resgates" type="checkbox" checked={config.chat.resgates} onChange={e => mudarSecao('chat', { resgates: e.target.checked })} />
           Aba Resgates (fila de resgates da Twitch)
@@ -262,9 +284,47 @@ export default function Configuracoes({ conectado, recusa, ativas, onVoltar }) {
           <input id="config-chat-automod" type="checkbox" checked={config.chat.automod} onChange={e => mudarSecao('chat', { automod: e.target.checked })} />
           Aba AutoMod (mensagens retidas)
         </label>
-      </Secao>
+      </Secao>}
 
-      <Secao id="youtube" titulo="YouTube" {...propriedades}>
+      {comTwitch && <Secao id="vozes" titulo="Vozes (TTS)" {...propriedades}>
+        <label className="opcao-linha" htmlFor="config-vozes-ligado">
+          <input id="config-vozes-ligado" type="checkbox" checked={config.vozes.ligado} onChange={e => mudarSecao('vozes', { ligado: e.target.checked })} />
+          Botões Pular e Silenciar vozes
+        </label>
+        {config.vozes.ligado && <>
+        <span className="rotulo">Onde a voz toca</span>
+        <label className="opcao-linha" htmlFor="config-vozes-overlay">
+          <input id="config-vozes-overlay" type="radio" name="config-vozes-onde" checked={config.vozes.onde !== 'fonte'} onChange={() => mudarSecao('vozes', { onde: 'overlay' })} />
+          Overlay próprio
+        </label>
+        <label className="opcao-linha" htmlFor="config-vozes-fonte-propria">
+          <input id="config-vozes-fonte-propria" type="radio" name="config-vozes-onde" checked={config.vozes.onde === 'fonte'} onChange={() => mudarSecao('vozes', { onde: 'fonte' })} />
+          Fonte do OBS
+        </label>
+        {config.vozes.onde === 'fonte' && <>
+        <label className="rotulo" htmlFor="config-vozes-fonte">Fonte no OBS</label>
+        <input id="config-vozes-fonte" type="text" value={config.vozes.fonte} placeholder="Vozes" spellCheck={false} onChange={e => mudarSecao('vozes', { fonte: e.target.value })} />
+        <div className="linha-botoes">
+          <button type="button" id="config-vozes-listar" onClick={listarEntradas} disabled={listando}>{listando ? 'Lendo o OBS…' : 'Listar as fontes do OBS'}</button>
+        </div>
+        {entradas && entradas.length > 0 && (
+          <select id="config-vozes-escolher" value="" onChange={e => { if (e.target.value) mudarSecao('vozes', { fonte: e.target.value }); }}>
+            <option value="">Escolha a fonte do bot de voz…</option>
+            {entradas.map(i => <option key={i.nome} value={i.nome}>{i.nome}{i.tipo ? ` (${i.tipo})` : ''}</option>)}
+          </select>
+        )}
+        {erroEntradas && <p className="resultado-teste nivel-2">✕ {erroEntradas}</p>}
+        {!config.vozes.fonte.trim() && <p className="aviso">Escolha a fonte para o Silenciar vozes funcionar.</p>}
+        </>}
+        <label className="rotulo" htmlFor="config-vozes-comando">Comando de pular</label>
+        <input id="config-vozes-comando" type="text" value={config.vozes.comandoPular} placeholder="!skiptts" spellCheck={false} onChange={e => mudarSecao('vozes', { comandoPular: e.target.value })} />
+        <span className="rotulo">Recompensas de voz (só elas ganham o Pular)</span>
+        <RecompensasDeVoz valor={config.vozes.recompensas} aoMudar={recompensas => mudarSecao('vozes', { recompensas })} />
+        {!config.chat.resgates && <p className="dica" id="dica-vozes-resgates">O Silenciar vozes fica na aba Resgates (ligue em Abas do chat).</p>}
+        </>}
+      </Secao>}
+
+      {comYoutube && <Secao id="youtube" titulo="YouTube" {...propriedades}>
         <span className="rotulo">Trocar a categoria conforme a live</span>
         <div className="regras-youtube" id="regras-youtube">
           {config.youtube.regras.map((r, i) => (
@@ -291,7 +351,7 @@ export default function Configuracoes({ conectado, recusa, ativas, onVoltar }) {
           <input id="config-youtube-info-ligado" type="checkbox" checked={config.youtubeInfo.ligado} onChange={e => mudarSecao('youtubeInfo', { ligado: e.target.checked })} />
           Mostrar tags e descrição do YouTube no painel Tags
         </label>
-      </Secao>
+      </Secao>}
 
       <Secao id="presets" titulo="Predefinições de live" {...propriedades}>
         <label className="opcao-linha" htmlFor="config-presets-ligado">
@@ -300,7 +360,7 @@ export default function Configuracoes({ conectado, recusa, ativas, onVoltar }) {
         </label>
       </Secao>
 
-      <Secao id="modos" titulo="Modos do chat (Twitch)" {...propriedades}>
+      {comTwitch && <Secao id="modos" titulo="Modos do chat (Twitch)" {...propriedades}>
         <label className="opcao-linha" htmlFor="config-modos-ligado">
           <input id="config-modos-ligado" type="checkbox" checked={config.modosDoChat.ligado} onChange={e => mudarSecao('modosDoChat', { ligado: e.target.checked })} />
           Usar os modos do chat
@@ -316,9 +376,9 @@ export default function Configuracoes({ conectado, recusa, ativas, onVoltar }) {
           {[[0, 'qualquer tempo (todos os seguidores)'], [10, '10 minutos'], [30, '30 minutos'], [60, '1 hora'], [1440, '1 dia'], [10080, '1 semana'], [43200, '1 mês']].map(([m, t]) => <option key={m} value={m}>{t}</option>)}
         </select>
         </>}
-      </Secao>
+      </Secao>}
 
-      <Secao id="clipe" titulo="Clipe da Twitch" {...propriedades}>
+      {comTwitch && <Secao id="clipe" titulo="Clipe da Twitch" {...propriedades}>
         <label className="opcao-linha" htmlFor="config-clipe-ligado">
           <input id="config-clipe-ligado" type="checkbox" checked={config.clipe.ligado} onChange={e => mudarSecao('clipe', { ligado: e.target.checked })} />
           Mostrar o botão de clipe no painel Momentos
@@ -329,7 +389,7 @@ export default function Configuracoes({ conectado, recusa, ativas, onVoltar }) {
           {[15, 30, 45, 60].map(s => <option key={s} value={s}>{s} segundos</option>)}
         </select>
         </>}
-      </Secao>
+      </Secao>}
 
       <Secao id="mic" titulo="Mudo do microfone" {...propriedades}>
         <label className="opcao-linha" htmlFor="config-mic-ligado">
@@ -396,7 +456,7 @@ export default function Configuracoes({ conectado, recusa, ativas, onVoltar }) {
         </label>
       </Secao>
 
-      <Secao id="anuncio" titulo="Aviso de anúncio (Twitch)" {...propriedades}>
+      {comTwitch && <Secao id="anuncio" titulo="Aviso de anúncio (Twitch)" {...propriedades}>
         <label className="opcao-linha" htmlFor="config-anuncio-ligado">
           <input id="config-anuncio-ligado" type="checkbox" checked={config.anuncio.ligado} onChange={e => mudarAnuncio({ ligado: e.target.checked })} />
           Avisar antes de cada anúncio
@@ -407,7 +467,7 @@ export default function Configuracoes({ conectado, recusa, ativas, onVoltar }) {
         </select>
         <p className="dica">O botão <b>Adiar 5 min</b> precisa da ação <b>{NOME_DA_ACAO_DE_ANUNCIO}</b> no Streamer.bot (veja as Instruções).</p>
         <button type="button" id="config-anuncio-testar" className="primario" onClick={testarAvisoDeAnuncio}>Testar o aviso</button>
-      </Secao>
+      </Secao>}
     </section>
   );
 }

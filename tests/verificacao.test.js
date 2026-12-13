@@ -38,6 +38,22 @@ test('ação que falta: ✕ (ou ! para tags e momentos), com o nome exato e o qu
   assert.match(por('acao-Painel: YouTube').ajuda, /exato/);
 });
 
+test('falta da Painel: Controles com um recurso da Twitch ligado é erro (✕), num nível que a tela sabe mostrar', () => {
+  const l = montarVerificacao(base({ config: config({ chat: { resgates: true } }) })).find(x => x.id === 'acao-Painel: Controles');
+  assert.equal(l && l.nivel, 2);
+});
+
+test('links das redes ligados pedem a Painel: Controles na versão 4 (abre no navegador do PC); sem ela os links só são copiados, então é aviso', () => {
+  const comLinks = config({ links: { ligado: true, itens: { twitch: 'twitch.tv/canal' } } });
+  const faltando = montarVerificacao(base({ config: comLinks })).find(x => x.id === 'acao-Painel: Controles');
+  assert.equal(faltando && faltando.nivel, 1);
+  const comAcao = { config: comLinks, nomes: [...TODAS, 'Painel: Controles'] };
+  assert.equal(montarVerificacao(base({ ...comAcao, controles: { achou: true, versao: 3 } })).find(x => x.id === 'controles').nivel, 1);
+  assert.equal(montarVerificacao(base({ ...comAcao, controles: { achou: true, versao: 4 } })).find(x => x.id === 'controles').nivel, 0);
+  const semLinks = config({ links: { ligado: true, itens: {} } });
+  assert.equal(montarVerificacao(base({ config: semLinks })).find(x => x.id === 'acao-Painel: Controles'), undefined, 'sem nenhum link preenchido não pede nada');
+});
+
 test('o código de Painel: Controles e de Painel: YouTube precisa estar na versão 2 quando o recurso está ligado', () => {
   const comControles = { config: config({ clipe: { ligado: true } }), nomes: [...TODAS, 'Painel: Controles'] };
   assert.equal(montarVerificacao(base({ ...comControles, controles: { achou: true, versao: 1 } })).find(x => x.id === 'controles').nivel, 2);
@@ -73,4 +89,20 @@ test('OBS: ✓ com a versão, ✕ com a ajuda quando não responde; microfone ac
   assert.equal(mic('Mic/Aux', true).nivel, 0);
   assert.equal(mic('Mic/Aux', false).nivel, 2);
   assert.equal(mic('', false).nivel, 1);
+});
+
+test('Silenciar vozes no overlay pede a Painel: Controles na versão 5; na fonte própria do OBS não pede nada', () => {
+  const noOverlay = config({ vozes: { ligado: true, onde: 'overlay' } });
+  assert.equal(montarVerificacao(base({ config: noOverlay })).find(x => x.id === 'acao-Painel: Controles').nivel, 2);
+  const comAcao = { config: noOverlay, nomes: [...TODAS, 'Painel: Controles'] };
+  assert.equal(montarVerificacao(base({ ...comAcao, controles: { achou: true, versao: 4 } })).find(x => x.id === 'controles').nivel, 2);
+  assert.equal(montarVerificacao(base({ ...comAcao, controles: { achou: true, versao: 5 } })).find(x => x.id === 'controles').nivel, 0);
+  const naFonte = config({ vozes: { ligado: true, onde: 'fonte' } });
+  assert.equal(montarVerificacao(base({ config: naFonte })).find(x => x.id === 'acao-Painel: Controles'), undefined);
+});
+
+test('aba Resgates ligada: a versão 6 da Painel: Controles esconde Cumprir e Reembolsar das recompensas criadas fora do Streamer.bot (antes dela, aviso)', () => {
+  const comResgates = { config: config({ chat: { resgates: true } }), nomes: [...TODAS, 'Painel: Controles'] };
+  assert.equal(montarVerificacao(base({ ...comResgates, controles: { achou: true, versao: 5 } })).find(x => x.id === 'controles').nivel, 1);
+  assert.equal(montarVerificacao(base({ ...comResgates, controles: { achou: true, versao: 6 } })).find(x => x.id === 'controles').nivel, 0);
 });

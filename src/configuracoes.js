@@ -29,6 +29,8 @@ const PADRAO = {
   tema: { acento: ACENTOS[0].hex, fundo: 'Grafite' },
   streamerbot: { url: STREAMERBOT_URL, senha: STREAMERBOT_SENHA },
   obs: { url: OBS_URL, senha: OBS_SENHA },
+  // Plataformas habilitadas no dock (plataformas.js, plataformasHabilitadas): a desabilitada some do alto, do chat e dos painéis até ser habilitada de novo.
+  plataformas: { twitch: true, kick: true, youtube: true },
   momentos: { pasta: '', tituloDeClipe: false }, // pasta vazia = a Clipes ao lado do dock
   alertasNoChat: { escolhas: {} }, // { tipo de alerta: true | false }; o que não está aqui segue o padrão de alertas.js
   anuncio: { ligado: false, antecedencia: ANTECEDENCIA_PADRAO_S }, // o aviso vem desligado: o botão Adiar mexe na live
@@ -47,6 +49,11 @@ const PADRAO = {
   mic: { ligado: false, entrada: '', avisoNoMudo: true }, // avisoNoMudo: a caixinha pisca quando há voz com o microfone no mudo
   // Abas do chat: a aba Resgates (fila da Twitch, com Cumprir e Reembolsar) e a aba AutoMod (só as mensagens retidas). Desligadas. Responder e ver o perfil não têm interruptor: valem sempre.
   chat: { resgates: false, automod: false },
+  // Vozes de TTS (vozes.js): o botão Pular nos resgates de voz (manda `comandoPular` no chat da Twitch) e o Silenciar/Habilitar da fonte do bot de voz no OBS
+  // (`fonte`, o nome da entrada). `recompensas`: nomes separados por vírgula; vazio = todo resgate com texto. Desligado: os botões mexem na live.
+  // `onde`: 'overlay' (o alerta do bot dentro do Overlay Dinâmico; silenciar passa pela ação Painel: Controles v5) ou 'fonte' (fonte de navegador própria no OBS, `fonte`).
+  // `recompensas`: os títulos das recompensas de voz (marcados na lista do canal; texto separado por vírgula quando digitado). Vazio: nenhuma.
+  vozes: { ligado: false, onde: 'overlay', fonte: '', comandoPular: '!skiptts', recompensas: [] },
   // Links das redes (Links.jsx): o botão na barra que abre um modal só com os símbolos, cada um levando ao endereço escolhido; `itens` é { id da rede (links.js): endereço digitado }. Desligado.
   links: { ligado: false, itens: {} },
   // Painel de Multistream: o painel com os botões Iniciar e Parar lives (que pedem confirmação). Vem desligado: os botões mexem na live, então

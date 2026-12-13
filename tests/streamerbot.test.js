@@ -84,6 +84,11 @@ test('resgate de recompensa personalizada da Twitch: título e custo vêm do obj
   assert.equal(a.detalhe, 'Hidratar · 100 pontos');
 });
 
+test('o resgate leva o título da recompensa sozinho (para saber se é de voz); outros alertas não têm o campo', () => {
+  assert.equal(resgate('Twitch', 'RewardRedemption', { user: maria, reward: { title: 'Voz do Robô', cost: 500 }, userInput: 'oi' }).recompensa, 'Voz do Robô');
+  assert.equal(resgate('Twitch', 'Follow', { user: maria }).recompensa, undefined);
+});
+
 test('resgate com os campos soltos (rewardName, rewardCost) também é lido', () => {
   const a = resgate('Twitch', 'RewardRedemption', { user: maria, rewardName: 'Hidratar', rewardCost: 250 });
   assert.equal(a.detalhe, 'Hidratar · 250 pontos');

@@ -75,7 +75,8 @@ no seu computador: não há servidor, conta, cadastro nem chave de API.
   e punições da sessão e, na Twitch, a idade da conta, se segue e se é sub, mod ou VIP, com o link do perfil para copiar.
 - **Mudo do microfone** (desligado por padrão): uma caixinha sempre visível no alto, ao lado esquerdo da bolinha azul (verde com o microfone aberto, vermelha no mudo), que coloca no mudo (e tira) o microfone que você escolheu nas configurações (e **pisca, com um letreiro "Você está no mudo!", quando você fala com ele no mudo**; um botão de teste mostra até onde chega a sua voz), pelo
   OBS, em vez de procurá-lo no mixer.
-- **Links das redes** (desligado por padrão): um botão no alto, ao lado esquerdo da bolinha azul, que abre uma janelinha só com os símbolos das suas redes (Twitch, YouTube, Kick, TikTok, Instagram, Discord, X, GitHub, LivePix e um site). Um clique abre o endereço no navegador; o botão direito copia o link. Os endereços são digitados nas configurações, e as redes em branco não aparecem.
+- **Links das redes** (desligado por padrão): um botão no alto, ao lado esquerdo da bolinha azul, que abre uma janelinha só com os símbolos das suas redes (Twitch, YouTube, Kick, TikTok, Instagram, Discord, X, GitHub, LivePix e um site). Um clique abre o endereço no navegador do computador (pela ação `Painel: Controles`; sem ela o link é copiado); o botão direito copia o link. Os endereços são digitados nas configurações, e as redes em branco não aparecem.
+- **Vozes nos resgates** (desligado por padrão, só Twitch): para quem usa um bot que lê os resgates em voz alta, como o Creati's Bot. O resgate de voz fica sempre no chat geral com o botão **Pular** (manda o `!skiptts` no chat e corta o áudio que está tocando), e a aba Resgates ganha **Silenciar vozes** / **Habilitar vozes**, que deixa muda a fonte do bot no OBS.
 - **Instala em dois cliques** (Windows) e **não precisa de nada instalado** além do OBS e do Streamer.bot.
 - **Leve e à prova de erro:** é só uma página; se algo falhar, o OBS continua funcionando.
 - **Gratuito e com código disponível**, em React, com testes e documentação para quem quiser usar, estudar e adaptar.
@@ -129,12 +130,15 @@ Da esquerda para a direita:
 - O **d20**, a chave global das plataformas: com todas ligadas ele *brilha* e um clique desliga todas; senão fica apagado e um
   clique liga todas.
 - **Twitch, Kick e YouTube.** Ligar ou desligar vale para atualizar a live e para enviar mensagens. O pontinho verde diz se o
-  Streamer.bot está conectado àquela plataforma.
+  Streamer.bot está conectado àquela plataforma. A plataforma que você não usa pode sumir de vez: desmarque-a em Configurações > Plataformas.
 - O **tempo de live** ao lado do símbolo de cada plataforma (00:00 com a live desligada) e o **total de espectadores** de todas; ao passar o
-  mouse no total, um cartãozinho mostra o número de cada plataforma. O tempo da Twitch vem da transmissão do OBS e o do YouTube e da Kick, do
-  aviso de início de cada uma ou, na falta dele, dos destinos do multistream que estão no ar. **Quem manda no "no ar" é o OBS** (com o
-  WebSocket dele conectado): quando ele para de transmitir, os três tempos voltam a 00:00 e os espectadores a 0 na hora, sem esperar o aviso de
-  cada plataforma (que a Kick e o YouTube nem sempre mandam). Sem a leitura do OBS, valem os avisos das plataformas.
+  mouse no total, um cartãozinho mostra o número de cada plataforma, sempre com todas as plataformas habilitadas (0 para a que está fora do ar ou
+  ainda não mandou o número), e há quanto tempo cada número chegou: as plataformas atualizam o número no ritmo delas, com alguns minutos de atraso. O tempo da Twitch vem da transmissão do OBS. Kick e YouTube saem pelos destinos do multistream, que o OBS não
+  separa por plataforma (todos têm o mesmo nome): com um destino só no ar e uma plataforma no ar, o tempo é o daquele destino; com mais de um, vale o
+  início que cada plataforma avisou. Uma plataforma que ainda não avisou que está no ar só conta se sobrarem destinos para ela, então com a Kick no ar e
+  o YouTube parado, o YouTube fica em 00:00. **Quem manda no "no ar" é o OBS** (com o WebSocket dele conectado): quando ele para de transmitir, os
+  tempos voltam a 00:00 e os espectadores a 0 na hora, sem esperar o aviso de cada plataforma (que a Kick e o YouTube nem sempre mandam); enquanto
+  ele transmite, o último número de espectadores de cada plataforma vale até chegar outro. Sem a leitura do OBS, valem os avisos das plataformas.
 - Logo abaixo, a **linha de saúde do OBS** (veja [Saúde do OBS e Multistream](#saúde-do-obs-e-multistream)).
 - O **microfone** (opcional): verde com o microfone aberto, vermelho no mudo; um clique coloca ou tira do mudo a entrada escolhida nas configurações. Com o
   aviso ligado, ele pisca e mostra "Você está no mudo!" quando você fala com o microfone no mudo.
@@ -346,6 +350,10 @@ desligados e as opções de cada um só aparecem depois de ligar o interruptor.
 - **Verificar configuração** (botão no alto): confere tudo o que você ligou (as ações do Streamer.bot com o nome exato e a versão do código delas, as
   plataformas conectadas, o OBS e o microfone) e mostra ✓, ! ou ✕ com o que fazer em cada caso.
 - **Aparência:** 7 cores de destaque e 5 fundos (Grafite, Preto, Azul-noite, Vinho e Floresta). A mudança é na hora.
+- **Plataformas:** desmarque a Twitch, a Kick ou o YouTube para tirar a plataforma do dock inteiro: o botão e o tempo no alto, a aba e as mensagens no
+  chat, a contagem de espectadores, as seções das configurações e os painéis só dela (sem a Twitch somem Tags, Modos do chat, Enquetes e previsões,
+  clipe, aviso de anúncio e as abas Resgates e AutoMod; sem o YouTube, as regras de categoria e as tags e a descrição do YouTube). Marcar de novo
+  traz tudo de volta. Pelo menos uma fica marcada.
 - **Streamer.bot:** endereço e senha do servidor WebSocket, com **Salvar e reconectar**.
 - **OBS:** endereço e senha do servidor WebSocket do OBS, com **Salvar e testar**, que mostra o tempo atual da live.
 - **Marcação de momentos:** título de clipe e pasta dos arquivos.
@@ -361,6 +369,8 @@ desligados e as opções de cada um só aparecem depois de ligar o interruptor.
   **Testar o aviso**, que mostra até onde chega a sua voz.
 - **Links das redes:** liga o botão e tem um campo para o endereço de cada rede (Twitch, YouTube, Kick, TikTok, Instagram, Discord, X, GitHub, LivePix e
   um site). Pode digitar sem `https://`; um endereço que não serve fica com um aviso e não aparece.
+- **Vozes (TTS):** liga o Pular e o Silenciar vozes, com onde o bot de voz toca (dentro do Overlay Dinâmico de Lives, silenciado pela ação `Painel: Controles`
+  versão 5, ou numa fonte própria do OBS, escolhida em **Listar as fontes do OBS**), o comando de pular (`!skiptts`) e, opcional, os nomes das recompensas de voz.
 - **Saúde do OBS** e **Painel de Multistream:** um interruptor para cada um (a saúde vem ligada e o multistream, desligado). O dock também
   avisa aqui quando o seu canal da Twitch ainda não é afiliado nem parceiro: sem isso a Twitch não tem pontos do canal, e por isso nem
   resgates nem alertas deles.
@@ -451,11 +461,14 @@ recurso, o dock deixa o botão desligado ou ignora a plataforma.
 - **AutoMod:** o Permitir e Negar segue a documentação do Streamer.bot (os campos exatos do evento ainda não foram vistos com dados reais). O
   **Sem categoria** da Twitch já foi testado e funciona.
 - **Cumprir e reembolsar resgates:** a Twitch só deixa um aplicativo resolver os resgates das recompensas que ele mesmo criou. Uma recompensa criada no
-  painel da Twitch só se cumpre ou reembolsa lá; para resolver pelo LiveHelm, crie a recompensa dentro do Streamer.bot. Limpar a aba Resgates não tira
-  os pendentes da fila da Twitch.
+  painel da Twitch só se cumpre ou reembolsa lá; para resolver pelo LiveHelm, crie a recompensa dentro do Streamer.bot. Com a `Painel: Controles` na versão 6,
+  a aba Resgates mostra essas como "criada fora do Streamer.bot", sem os botões (com o código antigo, só depois da primeira recusa da Twitch). Limpar a aba
+  Resgates não tira os pendentes da fila da Twitch.
 - **Modos do chat:** o Streamer.bot não avisa o modo atual do chat, então o painel mostra o que o dock enviou por último (um modo trocado pelo site da
   Twitch não aparece).
-- **Multistream:** não existe iniciar ou parar um destino só; o plugin obs-multi-rtmp não tem API e todos os destinos têm o mesmo nome.
+- **Multistream:** não existe iniciar ou parar um destino só; o plugin obs-multi-rtmp não tem API e todos os destinos têm o mesmo nome. Por isso,
+  com Kick e YouTube habilitados e um destino só no ar, o dock não sabe de quem ele é até a plataforma avisar que está no ar. Se você usa só uma delas
+  por um tempo, desabilite a outra em Configurações > Plataformas.
 - O chat não mostra avatares (só o cartão do perfil da Twitch tem a foto), e emotes de terceiros (7TV, BetterTTV, FrankerFaceZ) não são carregados: só os
   que a plataforma entrega no evento.
 - O instalador automático é só para **Windows** (o Streamer.bot também roda só nele). O dock em si é uma página e funciona em qualquer
@@ -508,6 +521,7 @@ src/AvisoAnuncio.jsx     Pop-up do aviso de anúncio da Twitch (contagem, Adiar 
 src/anuncios.js          Regras puras do aviso de anúncio: quando mostrar, adiar, dispensar (testado)
 src/BotaoMic.jsx         Botão do microfone no alto; vozNoMudo.js decide o aviso de voz no mudo (puro; testado)
 src/Links.jsx            Botão e janelinha dos links das redes; links.js confere os endereços (puro; testado)
+src/BotaoVozes.jsx       Silenciar/Habilitar vozes (mudo da fonte do bot de voz no OBS); vozes.js diz o que é resgate de voz (puro; testado)
 src/YoutubeInfo.jsx      Tags e descrição do YouTube, dentro do painel Tags
 src/Configuracoes.jsx    Tela de configurações (seções recolhíveis e o Verificar configuração)
 src/verificar.js         Junta os fatos do Verificar configuração; verificacao.js monta as linhas ✓ ! ✕ (puro; testado)

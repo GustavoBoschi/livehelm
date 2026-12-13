@@ -17,7 +17,8 @@ const MARCA = ['✓', '!', '✕'];
 // "Clipes - <título da live>": sem título, "Clipes - Sem título".
 const nomeDoArquivo = titulo => `Clipes - ${titulo.trim() || 'Sem título'}`;
 
-export default function Momentos({ conectado, nomesDeAcoes, ativas }) {
+// `comTwitch`: a Twitch está habilitada nas configurações (sem ela o botão de clipe não aparece).
+export default function Momentos({ conectado, nomesDeAcoes, ativas, comTwitch = true }) {
   const [recolhido, setRecolhido] = useState(() => ler('momentosRecolhido', false));
   const [titulo, setTitulo] = useState('');
   const [marcando, setMarcando] = useState(false);
@@ -109,7 +110,7 @@ export default function Momentos({ conectado, nomesDeAcoes, ativas }) {
           )}
           <div className="linha-botoes-momento">
             <button type="button" id="botao-marcar" className="primario" disabled={!pode} onClick={marcar}>{marcando ? 'Marcando…' : 'Marcar momento'}</button>
-            {config.clipe.ligado && (
+            {config.clipe.ligado && comTwitch && (
               <button type="button" id="botao-clipe" className="botao-clipe" disabled={!podeClipe} onClick={fazerClipe}
                       title={ativas && !ativas.twitch ? 'A Twitch está desligada no alto' : 'Cria um clipe da live na Twitch'}>
                 <IconePlataforma id="twitch" tamanho={15} /> {criandoClipe ? 'Criando…' : 'Clipe na Twitch'}

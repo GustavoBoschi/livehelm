@@ -72,6 +72,7 @@ export function respostaDosControles(resposta, pedido) {
   return {
     ok: valor.ok === true, erro: String(valor.erro || ''), url: String(valor.url || ''), versao: Number(valor.versao) || 1,
     perfil: valor.perfil && typeof valor.perfil === 'object' ? valor.perfil : null,
+    recompensas: Array.isArray(valor.recompensas) ? valor.recompensas : null,
   };
 }
 

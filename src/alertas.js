@@ -60,6 +60,8 @@ export function passaNaAba(item, aba, escolhas = {}) {
   if (aba === 'resgates') return false;
   // A mensagem retida pelo AutoMod precisa ser vista: aparece em Tudo, em Alertas e na aba da Twitch.
   if (item.tipo === 'retida') return aba === 'tudo' || aba === 'alertas' || (Array.isArray(aba) ? aba : [aba]).includes(item.plataforma);
+  // O resgate de voz (vozes.js) tem o botão Pular, que precisa estar à mão: aparece no chat geral mesmo com o resgate de pontos desligado nas escolhas.
+  if (item.voz && aba !== 'alertas') return aba === 'tudo' || (Array.isArray(aba) ? aba : [aba]).includes(item.plataforma);
   if (aba === 'tudo') return item.tipo !== 'alerta' || apareceNoChatGeral(item.evento, escolhas);
   if (aba === 'alertas') return item.tipo === 'alerta';
   const plataformas = Array.isArray(aba) ? aba : [aba];

@@ -14,7 +14,8 @@ import { EVENTO_DAS_TAGS } from './predefinicoes.js';
 const MARCA = ['✓', '!', '✕']; // por nivel: ok, aviso, erro
 const MAX_TAGS = 10;
 
-export default function Tags({ ativas, conectado, nomesDeAcoes }) {
+// `habilitadas`: as plataformas habilitadas nas configurações; sem a Twitch o painel mostra só a parte do YouTube, e sem o YouTube só a da Twitch.
+export default function Tags({ ativas, habilitadas = ['twitch', 'kick', 'youtube'], conectado, nomesDeAcoes }) {
   const [recolhido, setRecolhido] = useState(() => ler('tagsRecolhido', false));
   const [noCanal, setNoCanal] = useState(null);  // tags que a Twitch tem; null = ainda não lidas
   const [rascunho, setRascunho] = useState([]);  // lista em edição
@@ -31,9 +32,10 @@ export default function Tags({ ativas, conectado, nomesDeAcoes }) {
     return () => window.removeEventListener(EVENTO_DAS_TAGS, aoAplicar);
   }, []);
 
-  const comYoutube = lerConfig().youtubeInfo.ligado; // tags e descrição do YouTube no mesmo painel (ligado nas configurações)
+  const comYoutube = lerConfig().youtubeInfo.ligado && habilitadas.includes('youtube'); // tags e descrição do YouTube no mesmo painel (ligado nas configurações)
+  const comTwitch = habilitadas.includes('twitch');
   const faltaAcao = nomesDeAcoes && !temAcaoDeTags(nomesDeAcoes);
-  const podeLer = conectado && ativas.twitch && nomesDeAcoes !== null && !faltaAcao;
+  const podeLer = conectado && comTwitch && ativas.twitch && nomesDeAcoes !== null && !faltaAcao;
   const final = adicionarTags(rascunho, texto); // o que o Aplicar manda: a lista em edição mais o que está digitado
   const alterado = noCanal === null ? final.length > 0 : !mesmasTags(final, noCanal);
   const pode = podeLer && !enviando && alterado;
@@ -90,12 +92,13 @@ export default function Tags({ ativas, conectado, nomesDeAcoes }) {
       <button type="button" className="cabecalho" onClick={alternarRecolhido} aria-expanded={!recolhido}>
         <span className="seta">{recolhido ? '▸' : '▾'}</span>
         <span className="titulo-painel">{comYoutube ? 'Tags e descrição' : 'Tags'}</span>
-        <span className="marca-twitch" style={{ color: PLATAFORMAS.twitch.cor }} title="Tags da Twitch"><IconePlataforma id="twitch" tamanho={13} /></span>
+        {comTwitch && <span className="marca-twitch" style={{ color: PLATAFORMAS.twitch.cor }} title="Tags da Twitch"><IconePlataforma id="twitch" tamanho={13} /></span>}
         {comYoutube && <span className="marca-twitch" style={{ color: PLATAFORMAS.youtube.cor }} title="Tags e descrição do YouTube"><IconePlataforma id="youtube" tamanho={13} /></span>}
         {recolhido && <span className="resumo">{rascunho.map(t => `#${t}`).join(' ')}</span>}
       </button>
       {!recolhido && (
         <div className="corpo-live">
+          {comTwitch && <>
           <div className="atalhos" id="tags-do-canal">
             {rascunho.map(t => (
               <span key={t} className="atalho">
@@ -118,6 +121,7 @@ export default function Tags({ ativas, conectado, nomesDeAcoes }) {
           {faltaAcao && <p className="aviso">Falta a ação “{NOME_DA_ACAO_DE_TAGS}” no Streamer.bot (o nome precisa ser exatamente igual; docs/INSTRUCOES.md, “Criar as ações no Streamer.bot”).</p>}
           {erroLeitura && <p className="aviso" id="erro-tags">Não consegui ler as tags do canal: {erroLeitura}. O que você aplicar troca as tags do canal.</p>}
           {resultado && <p className={`resultado-teste nivel-${resultado.nivel}`} id="resultado-tags">{MARCA[resultado.nivel]} {resultado.texto}</p>}
+          </>}
           {comYoutube && <YoutubeInfo ativas={ativas} conectado={conectado} nomesDeAcoes={nomesDeAcoes} />}
         </div>
       )}

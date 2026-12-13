@@ -7,6 +7,7 @@ export default function TempoDeLive({ inicioMs, noAr }) {
   const [agora, setAgora] = useState(Date.now());
   useEffect(() => {
     if (!noAr || !inicioMs) return undefined;
+    setAgora(Date.now()); // o relógio ficou parado fora do ar: sem isso o primeiro segundo mostraria o tempo calculado com a hora antiga
     const t = setInterval(() => setAgora(Date.now()), 1000);
     return () => clearInterval(t);
   }, [noAr, inicioMs]);

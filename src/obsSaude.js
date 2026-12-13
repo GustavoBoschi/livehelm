@@ -2,11 +2,12 @@
 // plugin de multistream (obs-multi-rtmp), que o OBS não conta como "a transmissão": cada destino é uma saída própria, todas com o mesmo
 // nome, então só dá pra consultar o status da primeira delas (os destinos começam juntos, o tempo vale pra todos). Também para tudo.
 import { sha256Base64 } from './sha256.js';
-import { saudeDeAmostras, qualidadeDeQuadros } from './lives.js';
+import { ancorarInicio, saudeDeAmostras, qualidadeDeQuadros } from './lives.js';
 import { criarDetector, emDb, nivelDaEntrada } from './vozNoMudo.js';
 
 const INTERVALO_MS = 3000;
 const REENVIO_MS = 15000;
+const PRAZO_DO_PEDIDO_MS = 8000;
 const TIPOS_DE_TRANSMISSAO = new Set(['rtmp_output', 'ffmpeg_output', 'srt_output', 'rist_output']);
 const NOMES_DA_PRINCIPAL = new Set(['adv_stream', 'simple_stream']);
 
@@ -49,10 +50,12 @@ function abrirConexao({ url, senha }, aoFechar, { eventos = 0, aoEvento } = {}) 
       }
     };
   });
+  // Um pedido sem resposta em PRAZO_DO_PEDIDO_MS falha: um OBS travado não segura a leitura para sempre.
   const pedir = (requestType, requestData) => new Promise((resolve, reject) => {
     const id = `p${++proximo}`;
-    pendentes.set(id, { resolve, reject });
-    ws.send(JSON.stringify({ op: 6, d: { requestType, requestId: id, requestData } }));
+    const prazo = setTimeout(() => { pendentes.delete(id); reject(new Error('o OBS não respondeu')); }, PRAZO_DO_PEDIDO_MS);
+    pendentes.set(id, { resolve: v => { clearTimeout(prazo); resolve(v); }, reject: e => { clearTimeout(prazo); reject(e); } });
+    try { ws.send(JSON.stringify({ op: 6, d: { requestType, requestId: id, requestData } })); } catch (e) { pendentes.delete(id); clearTimeout(prazo); reject(e); }
   });
   // Troca os eventos assinados sem reconectar (op 3, Reidentify): o medidor de volume só é assinado enquanto o microfone está no mudo.
   const reidentificar = novosEventos => { try { ws.send(JSON.stringify({ op: 3, d: { eventSubscriptions: novosEventos } })); } catch (_) { /* conexão caindo */ } };
@@ -64,9 +67,10 @@ const EVENTOS_DAS_ENTRADAS = 8;      // InputMuteStateChanged e os outros evento
 const EVENTO_DO_MEDIDOR = 1 << 16;    // InputVolumeMeters (alto volume: o OBS manda a cada ~50 ms), só assinado com o microfone no mudo
 
 // Lê o OBS a cada INTERVALO_MS e chama aoAtualizar(saude): { conectado, erro?, ativo, ms, fps, cpu, destinos, kbps, perdaPct, congestao,
-// reconectando, renderPct, encoderPct, msPorQuadro, principalAtiva, msPrincipal, msDestinos, micMudo, micErro }. Com `config.mic` (o nome da entrada
+// reconectando, renderPct, encoderPct, msPorQuadro, principalAtiva, msPrincipal, msDestinos, inicioPrincipalMs, inicioDestinosMs, qtdDestinos, micMudo, micErro, vozesMudo, vozesErro }. Com `config.mic` (o nome da entrada
 // de áudio do microfone no OBS), lê também se ela está no mudo: `micMudo` é true, false ou null (sem entrada de microfone ou não achada, e então
-// `micErro` diz o motivo); o evento do OBS atualiza na hora, sem esperar o próximo ciclo. `ms` é o tempo da transmissão: o da principal do OBS e, sem ela, o dos destinos; `destinos` é quantas saídas de transmissão estão no ar.
+// `micErro` diz o motivo); o evento do OBS atualiza na hora, sem esperar o próximo ciclo. `config.vozes` (a fonte do bot de voz) vale igual, em `vozesMudo` e `vozesErro`. `ms` é o tempo da transmissão: o da principal do OBS e, sem ela, o dos destinos; `destinos` é quantas saídas de transmissão estão no ar e
+// `qtdDestinos`, quantas delas são do multistream. `inicioPrincipalMs` e `inicioDestinosMs` são os inícios fixos das saídas (null fora do ar).
 // Devolve a função que encerra a leitura.
 export function observarSaudeDoObs(config, aoAtualizar) {
   let parado = false;
@@ -74,6 +78,8 @@ export function observarSaudeDoObs(config, aoAtualizar) {
   let temporizador = null;
   let amostraAnterior = null;
   let statsAnterior = null;
+  let ancoraPrincipal = null; // início fixo da principal e do destino consultado (lives.js, ancorarInicio)
+  let ancoraDestinos = null;
   let ultima = null; // a última saúde entregue: o evento de mudo a reaproveita
   const entregar = saude => { ultima = saude; aoAtualizar(saude); };
   // "Falando no mudo": com o microfone no mudo (e o aviso ligado), assina o medidor de volume e avisa quando há voz (vozNoMudo.js).
@@ -97,13 +103,19 @@ export function observarSaudeDoObs(config, aoAtualizar) {
     }
   }
 
+  let lendo = false; // um ciclo lento (OBS ocupado) não deixa outro começar por cima dele
   async function ciclo() {
+    if (lendo) return;
+    lendo = true;
     try {
       // O mudo do microfone nunca derruba a leitura da saúde: sem entrada, ou com o nome errado, só vira micErro.
       const lerMic = config.mic
         ? conexao.pedir('GetInputMute', { inputName: config.mic }).then(r => ({ mudo: Boolean(r.inputMuted) }), e => ({ erro: e.message }))
         : Promise.resolve(null);
-      const [stats, principal, lista, mic] = await Promise.all([conexao.pedir('GetStats'), conexao.pedir('GetStreamStatus'), conexao.pedir('GetOutputList'), lerMic]);
+      const lerVozes = config.vozes
+        ? conexao.pedir('GetInputMute', { inputName: config.vozes }).then(r => ({ mudo: Boolean(r.inputMuted) }), e => ({ erro: e.message }))
+        : Promise.resolve(null);
+      const [stats, principal, lista, mic, vozes] = await Promise.all([conexao.pedir('GetStats'), conexao.pedir('GetStreamStatus'), conexao.pedir('GetOutputList'), lerMic, lerVozes]);
       const ativas = (lista.outputs || []).filter(o => ehTransmissao(o) && o.outputActive);
       const nomesDeDestinos = [...new Set(ativas.filter(o => !NOMES_DA_PRINCIPAL.has(o.outputName)).map(o => o.outputName))];
       const statusDeDestino = nomesDeDestinos.length ? await conexao.pedir('GetOutputStatus', { outputName: nomesDeDestinos[0] }).catch(() => null) : null;
@@ -111,6 +123,9 @@ export function observarSaudeDoObs(config, aoAtualizar) {
       // A principal (a Twitch, que sai pelo botão nativo do OBS) é a fonte do tempo e da rede; os destinos do multistream (YouTube e Kick) são a reserva.
       const msPrincipal = principal.outputActive ? principal.outputDuration || 0 : 0;
       const msDestinos = statusDeDestino && statusDeDestino.outputActive ? statusDeDestino.outputDuration || 0 : 0;
+      const lidoEm = Date.now();
+      ancoraPrincipal = ancorarInicio(ancoraPrincipal, Boolean(principal.outputActive), msPrincipal, lidoEm);
+      ancoraDestinos = ancorarInicio(ancoraDestinos, Boolean(statusDeDestino && statusDeDestino.outputActive), msDestinos, lidoEm);
       let saude = { kbps: null, perdaPct: null };
       if (medido) {
         const amostra = { bytes: medido.outputBytes || 0, quadros: medido.outputTotalFrames || 0, perdidos: medido.outputSkippedFrames || 0, ms: Date.now() };
@@ -124,19 +139,26 @@ export function observarSaudeDoObs(config, aoAtualizar) {
       statsAnterior = quadros;
       ajustarMedidor(mic && !mic.erro ? mic.mudo : false);
       entregar({
-        conectado: true, lidoEm: Date.now(), micMudo: mic && !mic.erro ? mic.mudo : null, micErro: mic && mic.erro ? mic.erro : '', falandoNoMudo: Boolean(ultima && ultima.falandoNoMudo && medidorAssinado), renderPct: qualidade.renderPct, encoderPct: qualidade.encoderPct, msPorQuadro: stats.averageFrameRenderTime ?? null, ativo: ativas.length > 0, principalAtiva: Boolean(principal.outputActive), msPrincipal, msDestinos, ms: msPrincipal || msDestinos, destinos: ativas.length,
+        conectado: true, lidoEm,
+        inicioPrincipalMs: ancoraPrincipal && ancoraPrincipal.inicioMs, inicioDestinosMs: ancoraDestinos && ancoraDestinos.inicioMs,
+        qtdDestinos: ativas.filter(o => !NOMES_DA_PRINCIPAL.has(o.outputName)).length, micMudo: mic && !mic.erro ? mic.mudo : null, micErro: mic && mic.erro ? mic.erro : '', vozesMudo: vozes && !vozes.erro ? vozes.mudo : null, vozesErro: vozes && vozes.erro ? vozes.erro : '', falandoNoMudo: Boolean(ultima && ultima.falandoNoMudo && medidorAssinado), renderPct: qualidade.renderPct, encoderPct: qualidade.encoderPct, msPorQuadro: stats.averageFrameRenderTime ?? null, ativo: ativas.length > 0, principalAtiva: Boolean(principal.outputActive), msPrincipal, msDestinos, ms: msPrincipal || msDestinos, destinos: ativas.length,
         fps: stats.activeFps ?? null, cpu: stats.cpuUsage ?? null,
         kbps: saude.kbps, perdaPct: saude.perdaPct, congestao: medido ? medido.outputCongestion ?? null : null,
         reconectando: Boolean((principal && principal.outputReconnecting) || (statusDeDestino && statusDeDestino.outputReconnecting)),
       });
     } catch (erro) {
       if (!parado) entregar({ conectado: false, erro: erro.message });
+    } finally {
+      lendo = false;
     }
   }
 
   function conectar() {
     if (parado) return;
     const aoEvento = d => {
+      if (d.eventType === 'InputMuteStateChanged' && config.vozes && d.eventData && d.eventData.inputName === config.vozes && ultima && ultima.conectado) {
+        entregar({ ...ultima, vozesMudo: Boolean(d.eventData.inputMuted), vozesErro: '' });
+      }
       if (d.eventType === 'InputMuteStateChanged' && config.mic && d.eventData && d.eventData.inputName === config.mic && ultima && ultima.conectado) {
         const mudo = Boolean(d.eventData.inputMuted);
         ajustarMedidor(mudo);
@@ -148,8 +170,14 @@ export function observarSaudeDoObs(config, aoAtualizar) {
     };
     conexao = abrirConexao(config, () => {
       clearInterval(temporizador);
+      // A conexão nova assina só os eventos das entradas: o medidor precisa ser assinado de novo se o microfone continuar no mudo.
+      medidorAssinado = false;
+      clearInterval(relogioDoAviso);
+      detector.zerar();
+      // Sem isso a última leitura (no ar) ficaria valendo até a próxima tentativa, 15 s depois.
+      if (!parado && ultima && ultima.conectado) entregar({ conectado: false, erro: 'o OBS fechou a conexão' });
       if (!parado) setTimeout(conectar, REENVIO_MS);
-    }, { eventos: config.mic ? EVENTOS_DAS_ENTRADAS : 0, aoEvento });
+    }, { eventos: config.mic || config.vozes ? EVENTOS_DAS_ENTRADAS : 0, aoEvento });
     conexao.pronta.then(() => {
       if (parado) { conexao.fechar(); return; }
       ciclo();
@@ -216,6 +244,22 @@ export async function alternarMudoDaEntrada(config, nome) {
   try {
     await conexao.pronta;
     const r = await conexao.pedir('ToggleInputMute', { inputName: nome });
+    return { ok: true, mudo: Boolean(r.inputMuted) };
+  } catch (erro) {
+    return { ok: false, erro: erro.message };
+  } finally {
+    conexao.fechar();
+  }
+}
+
+// Põe ou tira do mudo a entrada `nome` (a fonte do bot de voz), com uma conexão só para isso. `SetInputMute` com o valor pedido, e não `ToggleInputMute`: se o
+// estado mudou por outro caminho desde a última leitura, o botão faz o que diz em vez de inverter. Devolve { ok, mudo?, erro? } com o estado que o OBS confirma.
+export async function definirMudoDaEntrada(config, nome, mudo) {
+  const conexao = abrirConexao(config);
+  try {
+    await conexao.pronta;
+    await conexao.pedir('SetInputMute', { inputName: nome, inputMuted: Boolean(mudo) });
+    const r = await conexao.pedir('GetInputMute', { inputName: nome });
     return { ok: true, mudo: Boolean(r.inputMuted) };
   } catch (erro) {
     return { ok: false, erro: erro.message };

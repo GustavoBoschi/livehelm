@@ -7,9 +7,12 @@ import { assinarStreamerbot } from './streamerbot.js';
 import { passaNaAba } from './alertas.js';
 import { lerConfig } from './configuracoes.js';
 import { plataformaDe } from './plataformas.js';
-import { decidirResgate, definirModoDoChat, executarChat, responderMensagem, temControlesAgora, NOME_DA_PLATAFORMA, PLATAFORMAS_DO_DOCK } from './acoes.js';
+import { decidirResgate, definirModoDoChat, executarChat, lerRecompensas, pularVoz, responderMensagem, temControlesAgora, NOME_DA_PLATAFORMA, PLATAFORMAS_DO_DOCK } from './acoes.js';
 import { ler, gravar } from './armazenamento.js';
 import FilaDeResgates from './FilaDeResgates.jsx';
+import BotaoVozes from './BotaoVozes.jsx';
+import { ehResgateDeVoz } from './vozes.js';
+import { anotarDeFora, idsDasNossas, podeResolverAqui } from './recompensas.js';
 import PerfilCard from './PerfilCard.jsx';
 import { IconePlataforma, Traco } from './Icones.jsx';
 import { PopupPunicoes } from './Listas.jsx';
@@ -85,8 +88,13 @@ const mesmoUsuario = (item, nome, plataforma) => item.tipo === 'chat' && item.pl
 // memo: uma linha só refaz quando o seu item muda (as atualizações mantêm a identidade das demais).
 const STATUS_DA_RETIDA = { permitida: 'permitida', negada: 'negada', expirada: 'expirou sem resposta' };
 
-const Linha = memo(function Linha({ item, aoMenu, aoRapida, aoRetida, aoResponder }) {
+const VOZES_DESLIGADAS = { ligado: false, fonte: '', conectado: false, mudo: null, erro: '' };
+const PULADO_MS = 2500; // quanto tempo o "voz pulada" fica no resgate da fila
+const RELER_RECOMPENSAS_MS = 20000; // um resgate de recompensa que a lista não tem relê a lista, no máximo uma vez neste intervalo
+
+const Linha = memo(function Linha({ item, aoMenu, aoRapida, aoRetida, aoResponder, aoPular }) {
   const plat = plataformaDe(item.plataforma);
+  const partes = useMemo(() => (item.tipo === 'chat' ? partesDaMensagem(item.html) : []), [item.tipo, item.html]); // DOMParser: uma vez por mensagem
   if (item.tipo === 'retida') {
     return (
       <div className="linha linha-retida" id={`retida-${item.msgId}`} style={{ '--cor-plataforma': plat.cor }}>
@@ -110,7 +118,7 @@ const Linha = memo(function Linha({ item, aoMenu, aoRapida, aoRetida, aoResponde
   }
   if (item.tipo === 'alerta') {
     return (
-      <div className={`linha linha-alerta${item.evento === 'reward' ? ' linha-resgate' : item.evento === 'livepix' ? ' linha-livepix' : ''}`} style={{ '--cor-plataforma': plat.cor }}>
+      <div className={`linha linha-alerta${item.evento === 'reward' ? ' linha-resgate' : item.evento === 'livepix' ? ' linha-livepix' : ''}${item.voz && aoPular ? ' linha-voz' : ''}`} style={{ '--cor-plataforma': plat.cor }}>
         <span className="hora">{item.hora}</span>
         <span className="marca-plataforma"><IconePlataforma id={item.plataforma} /></span>
         <div className="conteudo">
@@ -119,6 +127,13 @@ const Linha = memo(function Linha({ item, aoMenu, aoRapida, aoRetida, aoResponde
           {item.detalhe && <span className="alerta-detalhe">{item.detalhe}</span>}
           {item.mensagem && <span className="alerta-mensagem">{item.mensagem}</span>}
         </div>
+        {item.voz && aoPular && (
+          <div className="rapidas rapidas-voz">
+            <button type="button" className="pular-voz" title="Pular a voz que está tocando agora (manda o comando de pular no chat)" aria-label="Pular a voz" onClick={() => aoPular(item)}>
+              <Traco nome="pular" />
+            </button>
+          </div>
+        )}
       </div>
     );
   }
@@ -134,7 +149,7 @@ const Linha = memo(function Linha({ item, aoMenu, aoRapida, aoRetida, aoResponde
         {item.primeira && <span className="etiqueta-primeira">primeira mensagem</span>}
         <span className="dois-pontos">: </span>
         <span className="texto">
-          {partesDaMensagem(item.html).map((p, i) => (p.emote ? <img key={i} className="emote" src={p.emote} alt={p.alt} /> : <span key={i}>{p.texto}</span>))}
+          {partes.map((p, i) => (p.emote ? <img key={i} className="emote" src={p.emote} alt={p.alt} /> : <span key={i}>{p.texto}</span>))}
         </span>
       </div>
       <div className="rapidas">
@@ -149,7 +164,9 @@ const Linha = memo(function Linha({ item, aoMenu, aoRapida, aoRetida, aoResponde
 });
 
 // `oculto`: o painel fica montado, só escondido, com as configurações abertas (o feed não se perde) e relê as escolhas de alertas ao voltar.
-export default function ChatPanel({ ativas, conectado, oculto = false }) {
+// `habilitadas`: as plataformas habilitadas nas configurações; as outras não têm aba e as mensagens e alertas delas não aparecem (voltam se ela for habilitada de novo).
+// `vozes`: o estado do Silenciar vozes ({ ligado, onde, fonte, conectado, mudo, erro }, montado no App: do Streamer.bot com o bot dentro do overlay, da leitura do OBS numa fonte própria) e `obs`, a conexão para mudar o mudo.
+export default function ChatPanel({ ativas, habilitadas = PLATAFORMAS_DO_DOCK, conectado, oculto = false, vozes = VOZES_DESLIGADAS, obs }) {
   const [itens, setItens] = useState([]);
   const [filtro, setFiltro] = useState('tudo');
   const [novas, setNovas] = useState(0);
@@ -168,6 +185,21 @@ export default function ChatPanel({ ativas, conectado, oculto = false }) {
   const [punicoes, setPunicoes] = useState([]);
   const [popupAberto, setPopupAberto] = useState(false);
   const [fila, setFila] = useState(lerFila);          // fila de resgates da Twitch (aba Resgates)
+  // Quais resgates da fila o dock consegue resolver (recompensas.js): a lista do Streamer.bot (null até chegar ou com o código antigo) e as que a Twitch já recusou.
+  const [nossas, setNossas] = useState(null);
+  const [deFora, setDeFora] = useState(() => ler('recompensasDeFora', []));
+  const nossasRef = useRef(null);
+  nossasRef.current = nossas;
+  const leituraDasNossas = useRef({ em: 0, lendo: false });
+  const atualizarNossas = useCallback(async (forcar = false) => {
+    const l = leituraDasNossas.current;
+    if (l.lendo || (!forcar && Date.now() - l.em < RELER_RECOMPENSAS_MS) || !lerConfig().chat.resgates) return;
+    l.lendo = true;
+    l.em = Date.now();
+    const lista = await lerRecompensas();
+    l.lendo = false;
+    if (lista) setNossas(idsDasNossas(lista));
+  }, []);
   const [respondendo, setRespondendo] = useState(null); // { plataforma, msgId, nome, trecho }: a mensagem que a caixa vai responder
   const [perfil, setPerfil] = useState(null);         // a mensagem de quem o cartão de perfil mostra
   const [agora, setAgora] = useState(() => Date.now()); // relê quem já saiu do silêncio quando o popup abre
@@ -183,11 +215,15 @@ export default function ChatPanel({ ativas, conectado, oculto = false }) {
   itensRef.current = itens;
 
   const termo = simplificar(busca.trim());
+  const chaveDasHabilitadas = habilitadas.join(',');
+  const comTwitch = habilitadas.includes('twitch');
+  const desabilitadas = useMemo(() => new Set(PLATAFORMAS_DO_DOCK.filter(p => !chaveDasHabilitadas.split(',').includes(p))), [chaveDasHabilitadas]);
   const passaNaBusca = useCallback(item => {
+    if (desabilitadas.has(item.plataforma)) return false;
     if (usuarioFiltro && !(item.plataforma === usuarioFiltro.plataforma && String(item.nome).toLowerCase() === usuarioFiltro.nome)) return false;
     if (!termo) return true;
     return simplificar(item.tipo === 'alerta' ? `${item.rotulo} ${item.nome} ${item.detalhe} ${item.mensagem || ''}` : `${item.nome} ${item.texto}`).includes(termo);
-  }, [usuarioFiltro, termo]);
+  }, [usuarioFiltro, termo, desabilitadas]);
   passaRef.current = item => passaNaAba(item, filtro, escolhas) && passaNaBusca(item);
 
   const avisar = useCallback((t, erro = true) => {
@@ -208,7 +244,19 @@ export default function ChatPanel({ ativas, conectado, oculto = false }) {
   // ---- Eventos do Streamer.bot ----
 
   useEffect(() => {
-    const acrescenta = (anteriores, novos) => [...anteriores, ...novos].slice(-MAX_ITENS);
+    // Acima de MAX_ITENS saem as linhas mais velhas, menos as retidas pelo AutoMod que ainda esperam Permitir ou Negar (num chat rápido elas sumiriam antes de expirar).
+    const esperaResposta = i => i.tipo === 'retida' && (i.status === 'pendente' || i.status === 'enviando');
+    const acrescenta = (anteriores, novos) => {
+      const todos = [...anteriores, ...novos];
+      let sobra = todos.length - MAX_ITENS;
+      if (sobra <= 0) return todos;
+      const ficam = [];
+      for (const i of todos) {
+        if (sobra > 0 && !esperaResposta(i)) { sobra--; continue; }
+        ficam.push(i);
+      }
+      return ficam;
+    };
     const contaNovas = novos => {
       if (seguindo.current) return;
       const n = novos.filter(i => passaRef.current(i)).length;
@@ -239,11 +287,14 @@ export default function ChatPanel({ ativas, conectado, oculto = false }) {
           const rotulo = a.rotulo || ROTULO_DO_ALERTA[a.event] || '';
           const nome = a.principal || a.chatname;
           const detalhe = [a.destaque, a.detalhe].filter(Boolean).join(' · ');
-          const item = alertaDaPlataforma(a.type, nome, rotulo, detalhe, a.event, a.mensagem || '');
+          // Resgate de voz (vozes.js), decidido na chegada com as configurações de agora: ganha o botão Pular e fica no chat geral.
+          const voz = ehResgateDeVoz({ plataforma: a.type, evento: a.event, titulo: a.recompensa, texto: a.mensagem }, lerConfig().vozes);
+          const item = { ...alertaDaPlataforma(a.type, nome, rotulo, detalhe, a.event, a.mensagem || ''), ...(voz ? { voz: true } : {}) };
           if (a.type === 'twitch' && a.event === 'reward' && a.resgate) {
             // Os resgates da Twitch (recompensa personalizada) entram na fila da aba Resgates; os que se completam sozinhos ficam como "automático".
-            const entrada = { uid: `r${Date.now().toString(36)}-${++contador.current}`, redemptionId: a.resgate.id, rewardId: a.resgate.rewardId, nome: a.chatname, detalhe: a.detalhe || '', texto: a.mensagem || '', hora: hora(), estado: a.resgate.automatico ? 'automatico' : !a.resgate.id || !a.resgate.rewardId ? 'semid' : 'pendente' };
+            const entrada = { uid: `r${Date.now().toString(36)}-${++contador.current}`, redemptionId: a.resgate.id, rewardId: a.resgate.rewardId, nome: a.chatname, detalhe: a.detalhe || '', texto: a.mensagem || '', hora: hora(), estado: a.resgate.automatico ? 'automatico' : !a.resgate.id || !a.resgate.rewardId ? 'semid' : 'pendente', ...(voz ? { voz: true } : {}) };
             setFila(l => [...l, entrada].slice(-MAX_FILA));
+            if (entrada.estado === 'pendente' && !(nossasRef.current && nossasRef.current.has(String(entrada.rewardId)))) atualizarNossas();
           }
           if (a.event === 'reward' && a.mensagem) {
             // Se a mensagem do chat chegou antes do resgate, ela sai da lista (o resgate fica com o texto).
@@ -290,9 +341,22 @@ export default function ChatPanel({ ativas, conectado, oculto = false }) {
 
   // A fila de resgates fica guardada; e uma aba desligada nas configurações não pode continuar escolhida.
   useEffect(() => { gravar('filaDeResgates', fila.slice(-MAX_FILA)); }, [fila]);
+  useEffect(() => { gravar('recompensasDeFora', deFora); }, [deFora]);
+  // A lista de recompensas: ao conectar (depois de o App ler as ações) e ao abrir a aba Resgates sem ela.
   useEffect(() => {
-    if ((filtro === 'resgates' && !chatExtra.resgates) || (filtro === 'automod' && !chatExtra.automod)) setFiltro('tudo');
-  }, [filtro, chatExtra]);
+    if (!conectado || !chatExtra.resgates) return undefined;
+    const t = setTimeout(() => atualizarNossas(true), 1500);
+    return () => clearTimeout(t);
+  }, [conectado, chatExtra.resgates, atualizarNossas]);
+  useEffect(() => { if (filtro === 'resgates' && conectado && !nossas) atualizarNossas(); }, [filtro, conectado, nossas, atualizarNossas]);
+  // O mesmo vale para a aba de uma plataforma desabilitada nas configurações (e para as abas da Twitch sem a Twitch).
+  useEffect(() => {
+    if ((filtro === 'resgates' && !(chatExtra.resgates && comTwitch)) || (filtro === 'automod' && !(chatExtra.automod && comTwitch))) setFiltro('tudo');
+    else if (Array.isArray(filtro) && filtro.some(p => !habilitadas.includes(p))) {
+      const restantes = filtro.filter(p => habilitadas.includes(p));
+      setFiltro(restantes.length ? restantes : 'tudo');
+    }
+  }, [filtro, chatExtra, comTwitch, chaveDasHabilitadas]);
 
   // ---- Rolagem ----
 
@@ -398,8 +462,18 @@ export default function ChatPanel({ ativas, conectado, oculto = false }) {
     const mudar = parte => setFila(l => l.map(i => (i.uid === item.uid ? { ...i, ...parte } : i)));
     mudar({ estado: 'enviando', erro: '' });
     const r = await decidirResgate({ rewardId: item.rewardId, redemptionId: item.redemptionId, decisao });
-    if (r.nivel === 2) mudar({ estado: 'pendente', erro: /desconhecida|atualize/i.test(r.texto) ? 'Cole de novo o código de Painel-Controles.cs na ação Painel: Controles.' : r.texto });
+    if (r.nivel === 2 && /a Twitch recusou/.test(r.texto)) { mudar({ estado: 'pendente', erro: '' }); setDeFora(l => anotarDeFora(l, item.rewardId)); }
+    else if (r.nivel === 2) mudar({ estado: 'pendente', erro: /desconhecida|atualize/i.test(r.texto) ? 'Cole de novo o código de Painel-Controles.cs na ação Painel: Controles.' : r.texto });
     else mudar({ estado: decisao === 'cumprir' ? 'cumprido' : 'reembolsado', erro: r.nivel === 1 ? '(sem confirmação)' : '' });
+  }
+
+  // Pular a voz (do chat ou da fila): manda o comando de pular do bot de voz. Na fila, o resgate mostra "voz pulada" por um instante; no chat, o aviso curto.
+  async function pularVozDoItem(item, daFila = false) {
+    const erro = await pularVoz(lerConfig().vozes.comandoPular);
+    if (erro) { avisar(`Não consegui pular a voz: ${erro}`); return; }
+    if (!daFila) { avisar('Pedi para pular a voz que está tocando.', false); return; }
+    setFila(l => l.map(i => (i.uid === item.uid ? { ...i, pulado: true } : i)));
+    setTimeout(() => setFila(l => l.map(i => (i.uid === item.uid ? { ...i, pulado: false } : i))), PULADO_MS);
   }
 
   // A caixa passa a responder a essa mensagem (na Twitch e na Kick é resposta de verdade; no YouTube, que não tem, sai com @nome).
@@ -434,6 +508,14 @@ export default function ChatPanel({ ativas, conectado, oculto = false }) {
     setAgora(Date.now());
     setPopupAberto(a => !a);
   }
+
+  // As linhas (memo) recebem funções que não mudam a cada desenho; elas chamam a versão atual destas, que leem o estado de agora.
+  const acoesDaLinha = useRef(null);
+  acoesDaLinha.current = { acaoRapida, moderarRetida, iniciarResposta, pularVozDoItem };
+  const aoRapida = useCallback((verbo, item) => acoesDaLinha.current.acaoRapida(verbo, item), []);
+  const aoPular = useCallback(item => acoesDaLinha.current.pularVozDoItem(item), []);
+  const aoRetida = useCallback((verbo, item) => acoesDaLinha.current.moderarRetida(verbo, item), []);
+  const aoResponder = useCallback(item => acoesDaLinha.current.iniciarResposta(item), []);
 
   const abrirMenu = useCallback((e, item) => {
     e.stopPropagation();
@@ -563,16 +645,22 @@ export default function ChatPanel({ ativas, conectado, oculto = false }) {
     if (e.key === 'Enter') enviar();
     else if (e.key === 'Escape' && respondendo) setRespondendo(null);
   }
-  const pendentesDaFila = fila.filter(i => i.estado === 'pendente' || i.estado === 'enviando').length;
+  const pendentesDaFila = fila.filter(i => (i.estado === 'pendente' && podeResolverAqui(i.rewardId, nossas, deFora)) || i.estado === 'enviando').length;
   const pendentesDoAutomod = itens.filter(i => i.tipo === 'retida' && (i.status === 'pendente' || i.status === 'enviando')).length;
-  const abas = [...ABAS, ...(chatExtra.resgates ? [{ ...ABA_RESGATES, contagem: pendentesDaFila }] : []), ...(chatExtra.automod ? [{ ...ABA_AUTOMOD, contagem: pendentesDoAutomod }] : [])];
+  const comResgates = chatExtra.resgates && comTwitch;
+  const comAutomod = chatExtra.automod && comTwitch;
+  const abas = [
+    ...ABAS.filter(a => !PLATAFORMAS_DO_DOCK.includes(a.id) || habilitadas.includes(a.id)),
+    ...(comResgates ? [{ ...ABA_RESGATES, contagem: pendentesDaFila }] : []),
+    ...(comAutomod ? [{ ...ABA_AUTOMOD, contagem: pendentesDoAutomod }] : []),
+  ];
   const placeholder = respondendo ? `Responder a ${respondendo.nome} (${NOME_DA_PLATAFORMA[respondendo.plataforma] || respondendo.plataforma})` : Array.isArray(filtro) ? `Mensagem para ${filtro.map(p => NOME_DA_PLATAFORMA[p]).join(' e ')}` : 'Mensagem';
   const vazio = visiveis.length === 0;
   const marcada = id => (Array.isArray(filtro) ? filtro.includes(id) : filtro === id);
 
   return (
     <section className="cartao chat" id="painel-chat" style={oculto ? { display: 'none' } : undefined}>
-      <div className={`abas${chatExtra.resgates || chatExtra.automod ? ' abas-compactas' : ''}`} role="tablist">
+      <div className={`abas${comResgates || comAutomod ? ' abas-compactas' : ''}`} role="tablist">
         {abas.map(a => {
           const plat = PLATAFORMAS_DO_DOCK.includes(a.id) ? plataformaDe(a.id) : null;
           return (
@@ -587,6 +675,7 @@ export default function ChatPanel({ ativas, conectado, oculto = false }) {
           );
         })}
         <span className="espaco" />
+        {vozes.ligado && vozes.mudo === true && filtro !== 'resgates' && <BotaoVozes estado={vozes} obs={obs} compacto />}
         <button type="button" id="botao-busca" className="aba aba-icone" title="Buscar no chat (Ctrl+F)" aria-label="Buscar no chat" onClick={() => (barraAberta ? fecharBusca() : abrirBusca())}><Traco nome="lupa" /></button>
         <button type="button" id="botao-punicoes" className="aba aba-icone" title="Silenciados e banidos desta sessão" aria-label="Silenciados e banidos" onClick={alternarPopup}>
           <Traco nome="banir" />{punicoes.length > 0 && <span className="contador contador-neutro">{punicoes.length}</span>}
@@ -622,9 +711,9 @@ export default function ChatPanel({ ativas, conectado, oculto = false }) {
       )}
 
       <div className="lista-chat" ref={lista} onScroll={aoRolar} id="lista-chat">
-        {filtro === 'resgates' ? <FilaDeResgates fila={fila} aoDecidir={decidirResgateDaFila} aoLimpar={limparResgates} conectado={conectado} semAcao={!temControlesAgora()} /> : <>
+        {filtro === 'resgates' ? <FilaDeResgates fila={fila} aoDecidir={decidirResgateDaFila} aoLimpar={limparResgates} aoPular={i => pularVozDoItem(i, true)} conectado={conectado} semAcao={!temControlesAgora()} podeResolver={i => podeResolverAqui(i.rewardId, nossas, deFora)} vozes={vozes} obs={obs} /> : <>
           {vazio && <p className="vazio">{!conectado ? 'As mensagens aparecem aqui quando o Streamer.bot estiver conectado.' : termo || usuarioFiltro ? 'Nenhuma mensagem encontrada.' : filtro === 'automod' ? 'Nenhuma mensagem retida pelo AutoMod.' : 'Nenhuma mensagem ainda.'}</p>}
-          {visiveis.map(i => <Linha key={i.uid} item={i} aoMenu={abrirMenu} aoRapida={acaoRapida} aoRetida={moderarRetida} aoResponder={i.tipo === 'chat' ? iniciarResposta : undefined} />)}
+          {visiveis.map(i => <Linha key={i.uid} item={i} aoMenu={abrirMenu} aoRapida={aoRapida} aoRetida={aoRetida} aoResponder={i.tipo === 'chat' ? aoResponder : undefined} aoPular={vozes.ligado ? aoPular : undefined} />)}
         </>}
       </div>
       {novas > 0 && <button type="button" className="novas primario" onClick={irParaOFim}>{novas === 1 ? '1 nova ↓' : `${novas} novas ↓`}</button>}

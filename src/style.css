@@ -472,6 +472,7 @@ select:focus { border-color: var(--acento); }
 .espectadores:hover .espectadores-detalhe, .espectadores:focus .espectadores-detalhe { display: flex; }
 .espectadores-linha { display: inline-flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 700; color: var(--texto); }
 .espectadores-linha .icone { color: var(--cor-plataforma); }
+.espectadores-idade { font-size: 10px; font-weight: 500; color: var(--suave); }
 
 /* Resultado de título e categoria: um cartão que flutua logo embaixo do painel Live, por cima do que vem depois, sem empurrar nada. Clique para fechar. */
 #painel-live { position: relative; }
@@ -645,3 +646,20 @@ select:focus { border-color: var(--acento); }
 .confirmacao-com-campo { flex-wrap: wrap; }
 .confirmacao-com-campo span { flex-basis: 100%; }
 .confirmacao-com-campo input { flex: 1; min-width: 120px; }
+
+/* Vozes de TTS: o Pular fica sempre à mostra na linha do resgate de voz (é para cortar o áudio rápido), e o Silenciar/Habilitar vozes no alto da aba Resgates
+   (e, só quando as vozes estão silenciadas, como ícone na barra das abas, para não esquecer). */
+.linha-voz { padding-right: 36px; }
+.linha-voz .rapidas-voz { display: flex; }
+.rapidas-voz button:first-child:hover { color: var(--texto); }
+.fila-topo { gap: 6px; }
+.retida-botoes .pular-voz { display: inline-flex; align-items: center; gap: 4px; }
+.retida-botoes .pular-voz:hover:not(:disabled) { background: rgba(var(--acento-rgb), 0.22); border-color: rgba(var(--acento-rgb), 0.7); }
+.botao-vozes { display: inline-flex; align-items: center; gap: 5px; }
+.fila-topo .botao-vozes.vozes-silenciadas { color: var(--erro); border-color: var(--erro); }
+.botao-vozes:disabled { opacity: 0.5; cursor: default; }
+.abas .botao-vozes.compacto { padding: 0 6px; border: 0; border-radius: 6px; background: transparent; color: var(--erro); }
+.abas .botao-vozes.compacto:hover:not(:disabled) { background: var(--elevado-sobre); }
+/* Por que o Silenciar vozes não funcionou: embaixo do botão, na largura toda do alto da aba Resgates. */
+.fila-topo { flex-wrap: wrap; }
+.vozes-erro { flex-basis: 100%; text-align: right; color: var(--erro); font-size: 11px; line-height: 1.3; }

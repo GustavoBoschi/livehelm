@@ -6,8 +6,10 @@ import { aguardarLeitura, respostaDoYoutube, respostaDosControles } from './tags
 import { lerConfig } from './configuracoes.js';
 import { tituloDoYoutube, variantesDeCategoria, categoriaDoYoutube, descricaoDoYoutube, tagsDoYoutube } from './titulos.js';
 import { ler, gravar } from './armazenamento.js';
+import { PLATAFORMAS_DO_DOCK } from './plataformas.js';
+import { VARIAVEL_DAS_VOZES, mudoDaGlobal } from './vozes.js';
 
-export const PLATAFORMAS_DO_DOCK = ['twitch', 'kick', 'youtube'];
+export { PLATAFORMAS_DO_DOCK };
 export const NOME_DA_PLATAFORMA = { twitch: 'Twitch', kick: 'Kick', youtube: 'YouTube' };
 const ACAO_DA_LIVE = { twitch: 'Painel: Twitch', kick: 'Painel: Kick', youtube: 'Painel: YouTube' };
 // A ação que envia, apaga, silencia e bane; o primeiro nome que existir vale.
@@ -86,13 +88,17 @@ export function notificarAtualizacao(evento) {
   if (resolve) resolve(evento);
 }
 
+// Uma espera por plataforma: uma nova toma o lugar da anterior, e cada uma só apaga a si mesma (a que terminou não apaga a que a substituiu).
 function aguardarAtualizacao(plataforma) {
   let temporizador;
+  let minha;
+  const soltar = () => { if (esperando.get(plataforma) === minha) esperando.delete(plataforma); };
   const promessa = new Promise(resolve => {
-    temporizador = setTimeout(() => { esperando.delete(plataforma); resolve(null); }, CONFIRMACAO_MS);
-    esperando.set(plataforma, evento => { clearTimeout(temporizador); esperando.delete(plataforma); resolve(evento); });
+    minha = evento => { clearTimeout(temporizador); soltar(); resolve(evento); };
+    temporizador = setTimeout(() => { soltar(); resolve(null); }, CONFIRMACAO_MS);
+    esperando.set(plataforma, minha);
   });
-  return { promessa, cancelar() { clearTimeout(temporizador); esperando.delete(plataforma); } };
+  return { promessa, cancelar() { clearTimeout(temporizador); soltar(); } };
 }
 
 // Na Kick o nome da categoria precisa ser o dela ("Baldur's Gate 3", com apóstrofo): quando uma grafia funciona, o dock a lembra pra próxima vez.
@@ -351,7 +357,7 @@ async function pedirControle(args) {
   const r = await aguardarLeitura(() => pedirStreamerbot({ request: 'GetGlobal', variable: VARIAVEL_DOS_CONTROLES, persisted: false }), pedido, { limiteMs: 4000, interpretar: respostaDosControles });
   if (!r) return { nivel: 1, texto: 'enviado (sem confirmação)' };
   if (!r.ok) return { nivel: 2, texto: curto(r.erro) || 'não aceitou' };
-  return { nivel: 0, texto: 'ok', url: r.url, versao: r.versao, perfil: r.perfil };
+  return { nivel: 0, texto: 'ok', url: r.url, versao: r.versao, perfil: r.perfil, recompensas: r.recompensas };
 }
 
 // A ação `Painel: Controles` existe agora? (o ChatPanel não recebe a lista de ações)
@@ -365,6 +371,56 @@ export async function decidirResgate({ rewardId, redemptionId, decisao }) {
   // used to create the custom reward"): uma recompensa criada no painel da Twitch só se resolve lá. A ação responde "a Twitch nao aceitou"; aqui isso vira o motivo provável.
   if (r.nivel === 2 && /n[aã]o aceitou/i.test(r.texto || '')) return { ...r, texto: 'a Twitch recusou: por aqui só dá para resolver recompensas criadas DENTRO do Streamer.bot (as do painel da Twitch se resolvem lá)' };
   return r.nivel === 0 ? { ...r, texto: decisao === 'cumprir' ? 'cumprido' : 'reembolsado' } : r;
+}
+
+// As recompensas da Twitch do canal, com `nossa` (criada pelo Streamer.bot: só essas o dock consegue cumprir ou reembolsar). null sem a ação, sem conexão ou com o
+// código antes da versão 6.
+export async function lerRecompensas() {
+  if (!acoes || !achar(ACAO_CONTROLES)) return null;
+  const r = await pedirControle({ acao: 'recompensas' });
+  return r.nivel === 0 && r.versao >= 6 && Array.isArray(r.recompensas) ? r.recompensas : null;
+}
+
+// Manda ao Streamer.bot quais recompensas são de voz (Painel: Controles v6): ele guarda e avisa o overlay, que só trata como voz os resgates delas. null se aceitou;
+// senão o motivo.
+export async function enviarRecompensasDeVoz(titulos) {
+  if (!acoes || !achar(ACAO_CONTROLES)) return 'sem a ação Painel: Controles';
+  const r = await pedirControle({ acao: 'vozes_recompensas', recompensas: titulos.join('\n') });
+  if (r.nivel === 0 && r.versao < 6) return 'atualize o código da ação Painel: Controles (versão 6)';
+  return r.nivel === 2 ? r.texto : null;
+}
+
+// Corta a voz que está tocando: manda o comando de pular do bot de voz (Creati's Bot: !skiptts) no chat da Twitch, com a conta do canal. O comando corta o que
+// toca agora, não um resgate escolhido. null se o Streamer.bot aceitou; senão o motivo.
+export async function pularVoz(comando) {
+  const mensagem = String(comando || '').trim();
+  if (!mensagem) return 'escreva o comando de pular em Configurações > Vozes (TTS)';
+  return executarChat('enviar', { plataforma: 'twitch', mensagem });
+}
+
+// Silenciar vozes dentro do overlay: a ação `Painel: Controles` (versão 5) grava o estado e avisa o overlay, que tira (ou devolve) o alerta do bot de voz. Devolve { nivel, texto }.
+export async function definirVozesMudas(mudo) {
+  if (!acoes) return { nivel: 2, texto: 'o Streamer.bot não está conectado' };
+  const r = await pedirControle({ acao: 'vozes', mudo: mudo ? 'true' : 'false' });
+  const antigo = (r.nivel === 0 && r.versao < 5) || (r.nivel === 2 && /desconhecida/i.test(r.texto || ''));
+  if (antigo) return { nivel: 2, texto: 'Cole o código novo (Painel-Controles.cs, versão 5) na ação Painel: Controles do Streamer.bot' };
+  return r;
+}
+
+// O estado guardado do Silenciar vozes (global persistente): sem a variável (nunca silenciou) ou sem resposta, as vozes valem.
+export async function lerVozesMudas() {
+  return mudoDaGlobal(await pedirStreamerbot({ request: 'GetGlobal', variable: VARIAVEL_DAS_VOZES, persisted: true }, 4000)) === true;
+}
+
+// Abre um link no navegador padrão do computador pela ação `Painel: Controles` (o navegador do OBS abriria uma janela dele). Devolve { nivel, texto }: nivel 2
+// quando não deu para pedir (sem conexão, sem a ação ou com o código antigo, sem `abrir_link`), e então quem chamou copia o link.
+export async function abrirLinkNoPc(url) {
+  if (!acoes) return { nivel: 2, texto: 'o Streamer.bot não está conectado' };
+  if (!achar(ACAO_CONTROLES)) return { nivel: 2, texto: `falta a ação “${ACAO_CONTROLES}” no Streamer.bot` };
+  const r = await pedirControle({ acao: 'abrir_link', url: String(url || '') });
+  if (r.nivel === 0 && r.versao < 4) return { nivel: 2, texto: 'atualize o código da ação Painel: Controles (Painel-Controles.cs, versão 4)' };
+  if (r.nivel === 2 && /desconhecida/i.test(r.texto || '')) return { nivel: 2, texto: 'atualize o código da ação Painel: Controles (Painel-Controles.cs, versão 4)' };
+  return r.nivel === 0 ? { ...r, texto: 'aberto no navegador' } : r;
 }
 
 // Responde a uma mensagem do chat: resposta de verdade na Twitch e na Kick; no YouTube, que não tem, a mensagem sai com @nome. Devolve { nivel, texto }.

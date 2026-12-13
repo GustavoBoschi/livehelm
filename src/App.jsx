@@ -4,10 +4,10 @@
 // abre a lista de painéis para mostrar ou esconder cada um. A bolinha de estado abre as configurações (tema, conexões e
 // marcação de momentos). A conexão com o Streamer.bot é a de streamerbot.js (endereço e senha das configurações ou de config.js;
 // ?streamerbot= e ?sbsenha= na URL valem no lugar).
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { assinarStreamerbot } from './streamerbot.js';
-import { PLATAFORMAS } from './plataformas.js';
-import { carregarAcoes, informarEstadoDoObs, lerConectadas, notificarAtualizacao, youtubeComecou, NOME_DA_PLATAFORMA, PLATAFORMAS_DO_DOCK } from './acoes.js';
+import { PLATAFORMAS, plataformasHabilitadas } from './plataformas.js';
+import { carregarAcoes, enviarRecompensasDeVoz, informarEstadoDoObs, lerConectadas, notificarAtualizacao, youtubeComecou, NOME_DA_PLATAFORMA, PLATAFORMAS_DO_DOCK } from './acoes.js';
 import { ler, gravar } from './armazenamento.js';
 import { D20Ambar, IconePlataforma } from './Icones.jsx';
 import LivePanel from './LivePanel.jsx';
@@ -25,9 +25,11 @@ import LinksDoDock, { BotaoLinks } from './Links.jsx';
 import SaudeDoObs from './SaudeDoObs.jsx';
 import TempoDeLive from './TempoDeLive.jsx';
 import { useSaudeDoObs } from './useSaudeDoObs.js';
+import { useVozesDoOverlay } from './useVozesDoOverlay.js';
+import { nomesDasRecompensas } from './vozes.js';
 import { lerConfig } from './configuracoes.js';
 import { linksDoDock } from './links.js';
-import { estadoInicialDasLives, aplicarEventoDeLive, totalDeEspectadores, estaNoAr, estadoDoObs, inicioCoerente } from './lives.js';
+import { estadoInicialDasLives, aplicarEventoDeLive, estadoDoObs, idadeDoNumero, situacaoDasPlataformas } from './lives.js';
 
 const ATUALIZACAO_MS = 15000; // de quanto em quanto tempo relê as ações e as plataformas conectadas
 const PAINEIS = [
@@ -49,8 +51,30 @@ export default function App() {
   const [nomesDeAcoes, setNomesDeAcoes] = useState(null); // null = ainda não carregou
   const [ativas, setAtivas] = useState(() => ({ twitch: true, kick: true, youtube: true, ...ler('ativas', {}) }));
   const config = lerConfig(); // relida a cada desenho: ao voltar das configurações já vale o que foi mudado
+  // Plataforma desabilitada nas configurações some do dock inteiro; para os painéis ela conta como desligada no alto.
+  const habilitadas = plataformasHabilitadas(config.plataformas);
+  const ativasDoDock = Object.fromEntries(PLATAFORMAS_DO_DOCK.map(id => [id, Boolean(ativas[id]) && habilitadas.includes(id)]));
+  const comTwitch = habilitadas.includes('twitch');
   const micAtivo = config.mic.ligado && Boolean(config.mic.entrada.trim());
-  const saude = useSaudeDoObs(config.saude.ligada || config.multistream.ligado || micAtivo, config.obs.url, config.obs.senha, micAtivo ? config.mic.entrada.trim() : '', micAtivo && config.mic.avisoNoMudo); // a leitura do OBS vale pra linha de saúde, pros botões e pro tempo
+  // Vozes de TTS: dentro do overlay o estado do Silenciar vozes vem do Streamer.bot; numa fonte própria, da leitura do OBS (que liga também por ela).
+  const vozesLigadas = comTwitch && config.vozes.ligado;
+  const vozesNoOverlay = vozesLigadas && (config.vozes.onde || 'overlay') === 'overlay';
+  const fonteDasVozes = vozesLigadas && !vozesNoOverlay ? config.vozes.fonte.trim() : '';
+  const saude = useSaudeDoObs(config.saude.ligada || config.multistream.ligado || micAtivo || Boolean(fonteDasVozes), config.obs.url, config.obs.senha, micAtivo ? config.mic.entrada.trim() : '', micAtivo && config.mic.avisoNoMudo, fonteDasVozes); // a leitura do OBS vale pra linha de saúde, pros botões e pro tempo
+  const obsConectado = Boolean(saude && saude.conectado);
+  const mudoNoOverlay = useVozesDoOverlay(vozesNoOverlay, conectado);
+  // O overlay só trata como voz as recompensas marcadas aqui: a lista vai ao Streamer.bot (que a guarda e avisa o overlay) ao conectar e a cada mudança.
+  const recompensasDeVoz = vozesNoOverlay ? (Array.isArray(config.vozes.recompensas) ? config.vozes.recompensas : String(config.vozes.recompensas || '').split(',')).map(t => String(t).trim()).filter(Boolean) : null;
+  const chaveDasRecompensas = recompensasDeVoz ? nomesDasRecompensas(recompensasDeVoz).join('\n') : '';
+  useEffect(() => {
+    if (!conectado || !recompensasDeVoz) return undefined;
+    const t = setTimeout(() => { enviarRecompensasDeVoz(recompensasDeVoz); }, 2000);
+    return () => clearTimeout(t);
+  }, [conectado, vozesNoOverlay, chaveDasRecompensas]);
+  const estadoDasVozes = useMemo(() => (vozesNoOverlay
+    ? { ligado: true, onde: 'overlay', fonte: '', conectado, mudo: conectado ? mudoNoOverlay : null, erro: '' }
+    : { ligado: vozesLigadas, onde: 'fonte', fonte: fonteDasVozes, conectado: obsConectado, mudo: obsConectado ? saude.vozesMudo ?? null : null, erro: obsConectado ? saude.vozesErro || '' : '' }),
+    [vozesLigadas, vozesNoOverlay, conectado, mudoNoOverlay, fonteDasVozes, obsConectado, saude && saude.vozesMudo, saude && saude.vozesErro]);
   const [lives, setLives] = useState(estadoInicialDasLives); // espectadores e início da live de cada plataforma (lives.js)
   const [agora, setAgora] = useState(Date.now());
   const estadoObsAnterior = useRef(null);
@@ -70,7 +94,7 @@ export default function App() {
     }
   }), []);
 
-  // o total de espectadores deixa de contar quem parou de avisar
+  // sem leitura do OBS, a plataforma que parou de avisar deixa de contar como no ar (lives.js)
   useEffect(() => {
     const t = setInterval(() => setAgora(Date.now()), 15000);
     return () => clearInterval(t);
@@ -116,14 +140,14 @@ export default function App() {
     setPaineis(novos);
     gravar('paineis', novos);
   }
-  // O d20 é a chave global das plataformas: com todas ligadas desliga todas, senão liga todas.
+  // O d20 é a chave global das plataformas habilitadas: com todas ligadas desliga todas, senão liga todas.
   function alternarTodas() {
-    const todas = PLATAFORMAS_DO_DOCK.every(id => ativas[id]);
-    const novas = Object.fromEntries(PLATAFORMAS_DO_DOCK.map(id => [id, !todas]));
+    const todas = habilitadas.every(id => ativas[id]);
+    const novas = { ...ativas, ...Object.fromEntries(habilitadas.map(id => [id, !todas])) };
     setAtivas(novas);
     gravar('ativas', novas);
   }
-  const todasAtivas = PLATAFORMAS_DO_DOCK.every(id => ativas[id]);
+  const todasAtivas = habilitadas.every(id => ativas[id]);
 
   useEffect(() => {
     if (!menuPaineis) return undefined;
@@ -142,33 +166,30 @@ export default function App() {
 
   // Bolinha de estado: verde = Streamer.bot e todas as plataformas ativas conectados; amarelo = falta alguma plataforma ativa;
   // vermelho = sem Streamer.bot (ou ele recusou a conexão).
-  const ativasLista = PLATAFORMAS_DO_DOCK.filter(id => ativas[id]);
+  const ativasLista = habilitadas.filter(id => ativas[id]);
   const faltando = ativasLista.filter(id => !conectadas.includes(id));
   const estado = !conectado || recusa ? 'vermelho' : faltando.length > 0 ? 'amarelo' : 'verde';
   const dicaDoEstado = !conectado || recusa
     ? `Streamer.bot ${recusa ? `recusou a conexão (${recusa})` : 'desconectado'}`
     : faltando.length > 0 ? `Streamer.bot conectado · sem conexão: ${faltando.map(id => NOME_DA_PLATAFORMA[id]).join(', ')}` : 'Streamer.bot e plataformas conectados';
 
-  // O OBS manda no "no ar": com a leitura dele parada, nenhuma plataforma conta tempo nem espectadores, mesmo que o último aviso dela seja recente
-  // (a Kick e o YouTube nem sempre avisam o fim). Sem leitura do OBS, vale o que as plataformas avisaram.
-  const estadoObs = estadoDoObs(saude);
-  const obsParado = estadoObs === 'parada';
-  const espectadores = obsParado ? { total: null, porPlataforma: {} } : totalDeEspectadores(lives, agora);
-  const linhasDeEspectadores = PLATAFORMAS_DO_DOCK.filter(id => espectadores.porPlataforma[id] !== undefined);
-  // O tempo de cada plataforma. A Twitch sai pelo botão nativo do OBS: vale o início da transmissão principal e, de reserva, o que a própria
-  // Twitch informou e o tempo dos destinos do multistream. YouTube e Kick (destinos do multistream): o início que informam e, de reserva, o dos
-  // destinos e o da principal (todos começam juntos).
+  // Tempo e espectadores de cada plataforma (lives.js): o OBS manda no "no ar" e, com ele no ar, os inícios das saídas dele valem mais que os que as
+  // plataformas informam. Toda plataforma habilitada aparece na contagem, com 0 quando não está no ar ou ainda não mandou o número.
   const obsLigado = Boolean(saude && saude.conectado);
-  const inicioPrincipalMs = obsLigado && saude.principalAtiva ? saude.lidoEm - saude.msPrincipal : null;
-  const inicioDestinosMs = obsLigado && saude.msDestinos > 0 ? saude.lidoEm - saude.msDestinos : null;
-  // O YouTube e a Kick só avisam no começo e a cada mudança: quem abriu o dock com a live já no ar pode não receber aviso nenhum, então os
-  // destinos do multistream que estão no ar no OBS também valem como "no ar".
-  // O início que cada plataforma informou só vale se não for antes de o OBS começar (inicioCoerente): o YouTube às vezes informa minutos a mais.
-  const inicioDoObsMs = [inicioPrincipalMs, inicioDestinosMs].filter(Boolean).reduce((a, b) => Math.min(a, b), Infinity);
-  const informado = id => inicioCoerente(lives[id].inicioMs, Number.isFinite(inicioDoObsMs) ? inicioDoObsMs : null);
-  const tempoDaPlataforma = id => (obsParado ? { noAr: false, inicioMs: null } : id === 'twitch'
-    ? { noAr: Boolean(inicioPrincipalMs) || estaNoAr(lives.twitch, agora), inicioMs: inicioPrincipalMs || informado('twitch') || inicioDestinosMs }
-    : { noAr: estaNoAr(lives[id], agora) || Boolean(inicioDestinosMs), inicioMs: informado(id) || inicioDestinosMs || inicioPrincipalMs });
+  const situacao = situacaoDasPlataformas({
+    lives,
+    obs: {
+      estado: estadoDoObs(saude),
+      inicioPrincipalMs: obsLigado ? saude.inicioPrincipalMs || null : null,
+      inicioDestinosMs: obsLigado ? saude.inicioDestinosMs || null : null,
+      destinos: obsLigado ? saude.qtdDestinos || 0 : 0,
+    },
+    habilitadas,
+    agora,
+  });
+
+  // O painel Tags é das tags da Twitch e, se ligado, das tags e da descrição do YouTube: sem nenhuma das duas plataformas ele não tem o que mostrar.
+  const temPainelDeTags = comTwitch || (habilitadas.includes('youtube') && config.youtubeInfo.ligado);
 
   const aviso = recusa
     ? `O Streamer.bot recusou a conexão (${recusa}). Confira a senha nas configurações (bolinha de estado).`
@@ -182,9 +203,9 @@ export default function App() {
           <D20Ambar aceso={todasAtivas} largura={19} />
         </button>
         <div className="plataformas" role="group" aria-label="Plataformas ativas">
-          {PLATAFORMAS_DO_DOCK.map(id => {
+          {habilitadas.map(id => {
             const ligada = conectadas.includes(id);
-            const tempo = tempoDaPlataforma(id);
+            const tempo = situacao.plataformas[id];
             return (
               <button key={id} type="button" id={`plataforma-${id}`} className={`plataforma${ativas[id] ? ' plataforma-ativa' : ''}`} aria-pressed={!!ativas[id]}
                       style={{ '--cor-plataforma': PLATAFORMAS[id].cor }}
@@ -198,16 +219,18 @@ export default function App() {
           })}
         </div>
         <span className="espectadores" id="espectadores-total" tabIndex={0}>
-          👁 {espectadores.total ?? 0}
-          {linhasDeEspectadores.length > 0 && (
-            <span className="espectadores-detalhe" id="espectadores-detalhe">
-              {linhasDeEspectadores.map(id => (
-                <span key={id} className="espectadores-linha" style={{ '--cor-plataforma': PLATAFORMAS[id].cor }}>
-                  <IconePlataforma id={id} tamanho={14} />{espectadores.porPlataforma[id]}
+          👁 {situacao.total}
+          <span className="espectadores-detalhe" id="espectadores-detalhe">
+            {habilitadas.map(id => {
+              const idade = idadeDoNumero(situacao.plataformas[id].numeroEmMs, agora);
+              return (
+                <span key={id} className="espectadores-linha" id={`espectadores-${id}`} style={{ '--cor-plataforma': PLATAFORMAS[id].cor }}>
+                  <IconePlataforma id={id} tamanho={14} /><span className="espectadores-numero">{situacao.plataformas[id].espectadores}</span>
+                  {idade && <span className="espectadores-idade" title="Quando a plataforma mandou este número (cada uma atualiza no próprio ritmo, com atraso)">{idade}</span>}
                 </span>
-              ))}
-            </span>
-          )}
+              );
+            })}
+          </span>
         </span>
         {micAtivo && <BotaoMic saude={saude} obs={config.obs} entrada={config.mic.entrada.trim()} />}
         {config.links.ligado && <BotaoLinks aberto={linksAberto} aoAlternar={() => { setMenuPaineis(false); setLinksAberto(a => !a); }} />}
@@ -218,7 +241,8 @@ export default function App() {
         {menuPaineis && (
           <div className="menu-paineis" id="menu-paineis" role="menu" onClick={e => e.stopPropagation()}>
             {PAINEIS.filter(p => (p.id !== 'multistream' || config.multistream.ligado) && (p.id !== 'saude' || config.saude.ligada)
-              && (p.id !== 'predefinicoes' || config.presets.ligado) && (p.id !== 'modos' || config.modosDoChat.ligado)).map(p => (
+              && (p.id !== 'predefinicoes' || config.presets.ligado) && (p.id !== 'modos' || (config.modosDoChat.ligado && comTwitch))
+              && (p.id !== 'inter' || comTwitch) && (p.id !== 'tags' || temPainelDeTags)).map(p => (
               <label key={p.id} className="painel-opcao" title={p.dica}>
                 <input type="checkbox" id={`painel-chave-${p.id}`} checked={!!paineis[p.id]} onChange={() => alternarPainel(p.id)} />
                 {p.nome}
@@ -230,18 +254,19 @@ export default function App() {
       {config.saude.ligada && paineis.saude && <SaudeDoObs saude={saude} />}
       {config.links.ligado && linksAberto && <LinksDoDock links={linksDoDock(config.links.itens)} aoFechar={() => setLinksAberto(false)} />}
       {aviso && <p className="aviso aviso-faixa" id="aviso-conexao">{aviso}</p>}
-      <AvisoAnuncio nomesDeAcoes={nomesDeAcoes} />
-      {configAberta ? <Configuracoes conectado={conectado} recusa={recusa} ativas={ativas} onVoltar={() => setConfigAberta(false)} /> : (
-        <>
-          {config.presets.ligado && paineis.predefinicoes && <Predefinicoes ativas={ativas} conectado={conectado} nomesDeAcoes={nomesDeAcoes} />}
-          {paineis.live && <LivePanel ativas={ativas} conectado={conectado} nomesDeAcoes={nomesDeAcoes} />}
-          {paineis.tags && <Tags ativas={ativas} conectado={conectado} nomesDeAcoes={nomesDeAcoes} />}
-          {paineis.momentos && <Momentos conectado={conectado} nomesDeAcoes={nomesDeAcoes} ativas={ativas} />}
-          {config.modosDoChat.ligado && paineis.modos && <ModosDoChat ativas={ativas} conectado={conectado} nomesDeAcoes={nomesDeAcoes} />}
-          {paineis.inter && <Interacoes ativas={ativas} conectado={conectado} />}
-        </>
-      )}
-      {paineis.chat && <ChatPanel ativas={ativas} conectado={conectado} oculto={configAberta} />}
+      {comTwitch && <AvisoAnuncio nomesDeAcoes={nomesDeAcoes} />}
+      {configAberta && <Configuracoes conectado={conectado} recusa={recusa} ativas={ativasDoDock} onVoltar={() => setConfigAberta(false)} />}
+      {/* Os painéis ficam montados, só escondidos, com as configurações abertas: desmontados, eles perdiam o rascunho (o título digitado era trocado pelo
+          do canal na volta) e a enquete ou previsão aberta. `display: contents` deixa a caixa de fora sem efeito no layout. */}
+      <div className="paineis-do-dock" style={{ display: configAberta ? 'none' : 'contents' }}>
+          {config.presets.ligado && paineis.predefinicoes && <Predefinicoes ativas={ativasDoDock} habilitadas={habilitadas} conectado={conectado} nomesDeAcoes={nomesDeAcoes} />}
+          {paineis.live && <LivePanel ativas={ativasDoDock} conectado={conectado} nomesDeAcoes={nomesDeAcoes} />}
+          {temPainelDeTags && paineis.tags && <Tags ativas={ativasDoDock} habilitadas={habilitadas} conectado={conectado} nomesDeAcoes={nomesDeAcoes} />}
+          {paineis.momentos && <Momentos conectado={conectado} nomesDeAcoes={nomesDeAcoes} ativas={ativasDoDock} comTwitch={comTwitch} />}
+          {config.modosDoChat.ligado && comTwitch && paineis.modos && <ModosDoChat ativas={ativasDoDock} conectado={conectado} nomesDeAcoes={nomesDeAcoes} />}
+          {comTwitch && paineis.inter && <Interacoes ativas={ativasDoDock} conectado={conectado} />}
+      </div>
+      {paineis.chat && <ChatPanel ativas={ativasDoDock} habilitadas={habilitadas} conectado={conectado} oculto={configAberta} vozes={estadoDasVozes} obs={config.obs} />}
       {!configAberta && config.multistream.ligado && paineis.multistream && <PainelMultistream saude={saude} obs={config.obs} />}
     </div>
   );

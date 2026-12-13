@@ -12,6 +12,7 @@ import { STREAMERBOT_URL, STREAMERBOT_SENHA } from './config.js';
 import { ler } from './armazenamento.js';
 import { sha256Base64 } from './sha256.js';
 import { alertaDoLivePix, dadosDoLivePixNaMensagem } from './livepix.js';
+import { mudoDoAviso } from './vozes.js';
 
 const RECONEXAO_MIN_MS = 1000;
 const RECONEXAO_MAX_MS = 15000;
@@ -42,12 +43,30 @@ const EVENTOS_ASSINADOS = {
 
 const texto = v => (v === undefined || v === null ? '' : String(v));
 // Primeiro valor numérico entre os candidatos (os campos de quantidade variam de evento pra evento).
+// O "Test Trigger" do Streamer.bot manda `isTest: true` com números inventados (886 espectadores, por exemplo).
+const ehTeste = data => data.isTest === true;
 const numero = (...candidatos) => {
   for (const c of candidatos) {
     const n = Number(c);
     if (c !== undefined && c !== null && c !== '' && Number.isFinite(n)) return n;
   }
   return null;
+};
+// Hora de um campo de data dos eventos, em ms, ou null. O Streamer.bot é .NET e manda a data vazia como "0001-01-01T00:00:00" (o esquema do YouTube marca
+// actualStartTime e actualEndTime como obrigatórios, então eles vêm mesmo numa live sem fim): qualquer data antes de 2000 conta como vazia.
+const DATA_MINIMA_MS = Date.UTC(2000, 0, 1);
+const dataDoEvento = v => {
+  const ms = Date.parse(texto(v));
+  return Number.isFinite(ms) && ms >= DATA_MINIMA_MS ? ms : null;
+};
+
+// As estatísticas do YouTube só valem para a transmissão no ar. O Streamer.bot também manda as de uma transmissão agendada (`ready`, `upcoming`) e, por um tempo,
+// as de uma que já terminou. Com o estado no evento vale o estado; sem ele, uma hora de fim de verdade quer dizer terminada; sem nenhum dos dois, vale.
+const transmissaoForaDoAr = b => {
+  if (!b || typeof b !== 'object') return false;
+  const estado = texto(b.status || b.lifeCycleStatus || b.lifecycleStatus).trim().toLowerCase();
+  if (estado) return estado !== 'live';
+  return dataDoEvento(b.actualEndTime || b.actual_end_time) !== null;
 };
 const comUnidade = (n, unidade) => (n === null ? '' : `${n.toLocaleString('pt-BR')} ${unidade}`);
 
@@ -66,8 +85,8 @@ const SEGUNDOS_ANUNCIO_PADRAO = 60; // quando o aviso de anúncio não diz em qu
 // Segundos até o anúncio. O gatilho Upcoming Ad do Streamer.bot dispara uma vez por minuto nos 5 minutos antes dele e traz
 // `nextAdAt` (hora exata), `minutes`, `adLength` (segundos) e `snoozesLeft`; os outros nomes são candidatos sem esquema documentado.
 function segundosDe(d) {
-  const hora = Date.parse(texto(d.nextAdAt));
-  if (Number.isFinite(hora)) return Math.max(0, Math.round((hora - Date.now()) / 1000));
+  const hora = dataDoEvento(d.nextAdAt);
+  if (hora !== null) return Math.max(0, Math.round((hora - Date.now()) / 1000));
   const minutos = numero(d.minutes);
   if (minutos !== null) return minutos * 60;
   return numero(d.secondsUntilNextAd, d.secondsUntil, d.seconds, d.nextAdIn, d.duration);
@@ -76,7 +95,7 @@ const tempoAteOAnuncio = s => (s === null ? 'Em breve' : s >= 60 ? `Em ${Math.ro
 // O que o aviso de anúncio da tela precisa: a hora do anúncio (ms; a exata quando vem, senão agora mais o que falta), a duração (s)
 // e os adiamentos restantes (nulos quando o evento não diz).
 function anuncioDe(d) {
-  const hora = Date.parse(texto(d.nextAdAt));
+  const hora = dataDoEvento(d.nextAdAt);
   const segundos = segundosDe(d);
   return {
     quandoMs: Number.isFinite(hora) ? hora : Date.now() + (segundos === null ? SEGUNDOS_ANUNCIO_PADRAO : segundos) * 1000,
@@ -304,6 +323,9 @@ export function converterEventoStreamerbot(msg) {
   // Doação do LivePix: o aviso da ação `LivePix` do Streamer.bot (General.Custom), que não é de nenhuma das plataformas abaixo.
   const doLivePix = dadosDoLivePixNaMensagem(msg);
   if (doLivePix) return alertaDoLivePix(doLivePix);
+  // Silenciar vozes (ação Painel: Controles v5), também um aviso General.Custom: o botão segue o estado mesmo quando outro dock ou o próprio Streamer.bot muda.
+  const vozesMudas = mudoDoAviso(msg);
+  if (vozesMudas !== null) return { tipo: 'vozes', mudo: vozesMudas };
   const { source, type } = msg.event;
   const data = msg.data || {};
   const plataforma = PLATAFORMA[source];
@@ -382,16 +404,18 @@ export function converterEventoStreamerbot(msg) {
   // Espectadores e início/fim da live de cada plataforma. Documentados: Twitch.StreamOnline (startedAt), Kick.ViewerCountUpdate (viewerCount),
   // YouTube.StatisticsUpdated (concurrentViewers, broadcast.actualStartTime) e YouTube.BroadcastStarted/Ended; os demais campos têm
   // candidatos (Twitch.ViewerCountUpdate e Kick.StreamOnline não têm esquema documentado).
+  // Um evento de teste não mexe nos espectadores nem no tempo da live de verdade.
+  const deLive = type === 'ViewerCountUpdate' || type === 'StreamOnline' || type === 'StreamOffline' || (source === 'YouTube' && /^(StatisticsUpdated|BroadcastStarted|BroadcastEnded)$/.test(type));
+  if (deLive && ehTeste(data)) return null;
+  if (source === 'YouTube' && type === 'StatisticsUpdated' && transmissaoForaDoAr(data.broadcast)) return null;
   if (type === 'ViewerCountUpdate' || (source === 'YouTube' && type === 'StatisticsUpdated')) {
     // O YouTube não manda `concurrentViewers` quando a live está com 0 pessoas (a API omite o campo): sem o número, o aviso de estatísticas do YouTube vale 0,
     // senão a live dele sumia da contagem enquanto ninguém assistia.
     const quantidade = numero(data.viewerCount, data.viewers, data.concurrentViewers, data.count) ?? (source === 'YouTube' ? 0 : null);
-    const inicio = Date.parse(texto(data.broadcast && data.broadcast.actualStartTime));
-    return quantidade === null ? null : { tipo: 'espectadores', plataforma, quantidade, inicioMs: Number.isFinite(inicio) ? inicio : null };
+    return quantidade === null ? null : { tipo: 'espectadores', plataforma, quantidade, inicioMs: dataDoEvento(data.broadcast && data.broadcast.actualStartTime) };
   }
   if (type === 'StreamOnline' || (source === 'YouTube' && type === 'BroadcastStarted')) {
-    const inicio = Date.parse(texto(data.startedAt || data.started_at || data.createdAt || (data.broadcast && data.broadcast.actualStartTime)));
-    return { tipo: 'transmissao', plataforma, aoVivo: true, inicioMs: Number.isFinite(inicio) ? inicio : null };
+    return { tipo: 'transmissao', plataforma, aoVivo: true, inicioMs: dataDoEvento(data.startedAt || data.started_at || data.createdAt || (data.broadcast && data.broadcast.actualStartTime)) };
   }
   if (type === 'StreamOffline' || (source === 'YouTube' && type === 'BroadcastEnded')) return { tipo: 'transmissao', plataforma, aoVivo: false, inicioMs: null };
 
@@ -425,6 +449,7 @@ export function converterEventoStreamerbot(msg) {
         meta: { origem: 'streamerbot', evento: chave, quando },
         interacao: EVENTOS_DE_INTERACAO.has(chave) ? interacaoDe(type, data) : undefined,
         resgate: chave === 'Twitch.RewardRedemption' ? resgateDe(data) : undefined,
+        recompensa: alerta.event === 'reward' ? tituloDoResgate(data) : undefined, // o nome da recompensa sozinho, para saber se o resgate é de voz (vozes.js)
       },
     };
   }
